@@ -175,5 +175,9 @@ impl Plugin for ConfigPlugin {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn build(&self, _app: &mut bevy::prelude::App) {}
+    fn build(&self, app: &mut bevy::prelude::App) {
+        let config: EmulatorConfig = serde_json::from_str("{}").unwrap();
+        app.insert_resource(GlobalEmulatorConfig(config.clone()));
+        app.insert_resource(config);
+    }
 }

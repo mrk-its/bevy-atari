@@ -34,7 +34,7 @@ impl Context {
     pub fn send_regs(&mut self, regs: &[Vec<super::PokeyRegWrite>], delta_t: f64) {
         for r in &regs[0] {
             let index = r.index & 0xf;
-            if index > 9 {
+            if index >= 9 {
                 continue;
             }
             let t = r.timestamp as f64 / (312.0 * 114.0 * 50.0) - delta_t + Self::LATENCY;
