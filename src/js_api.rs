@@ -6,14 +6,14 @@ use crate::messages::{send_message, Message};
 #[allow(dead_code)]
 #[wasm_bindgen]
 pub fn set_joystick(port: usize, dirs: u8, fire: bool) {
-    bevy::utils::tracing::info!("set_joystick: {:?} {:?} {:?}", port, dirs, fire);
+    bevy::log::info!("set_joystick: {:?} {:?} {:?}", port, dirs, fire);
     send_message(Message::JoyState { port, dirs, fire });
 }
 
 #[allow(dead_code)]
 #[wasm_bindgen]
 pub fn set_consol(state: u8) {
-    bevy::utils::tracing::info!("set_consol: {:?}", state);
+    bevy::log::info!("set_consol: {:?}", state);
     send_message(Message::SetConsol { state });
 }
 

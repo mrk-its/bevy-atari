@@ -1,42 +1,33 @@
-use bevy::core::Time;
 use bevy::{
-    diagnostic::{Diagnostic, DiagnosticId, Diagnostics},
+    diagnostic::{Diagnostic, DiagnosticPath, Diagnostics, RegisterDiagnostic},
+    platform::time::Instant,
     prelude::*,
 };
 
-#[derive(Default)]
-pub struct TimeUsed(pub Time);
-
+/// Measures time (in seconds) spent in the main schedule of every frame
 pub struct TimeUsedPlugin;
 
-impl TimeUsedPlugin {
-    pub const TIME_USED: DiagnosticId =
-        DiagnosticId::from_u128(165001119176470494608143085728972588940);
+#[derive(Resource)]
+struct FrameStart(Instant);
 
-    pub fn setup_system(mut diagnostics: ResMut<Diagnostics>) {
-        diagnostics.add(Diagnostic::new(Self::TIME_USED, "time_used", 20));
+impl TimeUsedPlugin {
+    pub const TIME_USED: DiagnosticPath = DiagnosticPath::const_new("time_used");
+
+    fn time_used_start(mut start: ResMut<FrameStart>) {
+        start.0 = Instant::now();
     }
-    fn time_used_start(mut time: ResMut<TimeUsed>) {
-        time.0.update();
-    }
-    fn time_used_end(mut time: ResMut<TimeUsed>, mut diagnostics: ResMut<Diagnostics>) {
-        time.0.update();
-        let dt = time.0.delta_seconds_f64();
-        diagnostics.add_measurement(Self::TIME_USED, dt);
+    fn time_used_end(start: Res<FrameStart>, mut diagnostics: Diagnostics) {
+        diagnostics.add_measurement(&Self::TIME_USED, || start.0.elapsed().as_secs_f64());
     }
 }
 
 impl Plugin for TimeUsedPlugin {
-    fn build(&self, app: &mut bevy::app::App) {
-        app.add_stage_before(
-            CoreStage::First,
-            "very_first",
-            SystemStage::single_threaded(),
-        )
-        .add_stage_after(CoreStage::Last, "very_last", SystemStage::single_threaded())
-        .add_system_to_stage("very_first", Self::time_used_start.system())
-        .add_system_to_stage("very_last", Self::time_used_end.system())
-        .add_startup_system(Self::setup_system.system())
-        .init_resource::<TimeUsed>();
+    fn build(&self, app: &mut App) {
+        app.insert_resource(FrameStart(Instant::now()))
+            .register_diagnostic(
+                Diagnostic::new(Self::TIME_USED).with_max_history_length(20),
+            )
+            .add_systems(First, Self::time_used_start)
+            .add_systems(Last, Self::time_used_end);
     }
 }

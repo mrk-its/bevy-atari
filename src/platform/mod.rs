@@ -1,10 +1,9 @@
-use bevy::prelude::{EventWriter, Res};
+use bevy::prelude::{Message, MessageWriter, Res, Resource};
 use crossbeam_channel::{Receiver, Sender};
 use std::future::Future;
 use std::sync::Arc;
 
-use bevy::tasks::TaskPool;
-use bevy::utils::BoxedFuture;
+use bevy::tasks::{BoxedFuture, IoTaskPool};
 
 #[cfg(target_arch = "wasm32")]
 #[path = "web.rs"]
@@ -14,7 +13,7 @@ mod fs_impl;
 #[path = "native.rs"]
 mod fs_impl;
 
-#[derive(Debug)]
+#[derive(Message, Debug)]
 pub enum FsEvent {
     AttachBinary {
         key: String,
@@ -42,7 +41,6 @@ pub trait FileApi {
 
 pub struct FileSystemInternal {
     api: fs_impl::FileApiImpl,
-    task_pool: TaskPool,
     pub sender: Sender<Option<FsEvent>>,
     pub receiver: Receiver<Option<FsEvent>>,
 }
@@ -86,7 +84,7 @@ impl FileSystemInternal {
             + Send,
     ) {
         let sender = self.sender.clone();
-        self.task_pool
+        IoTaskPool::get()
             .spawn(async move {
                 let x = future.await;
                 let response = match x {
@@ -102,17 +100,17 @@ impl FileSystemInternal {
     }
 }
 
+#[derive(Resource)]
 pub struct FileSystem {
     pub(crate) inner: Arc<FileSystemInternal>,
 }
 
 impl FileSystem {
-    pub fn new(task_pool: TaskPool) -> Self {
+    pub fn new() -> Self {
         let (sender, receiver) = crossbeam_channel::unbounded();
         Self {
             inner: Arc::new(FileSystemInternal {
                 api: fs_impl::FileApiImpl::default(),
-                task_pool,
                 sender,
                 receiver,
             }),
@@ -144,10 +142,10 @@ impl FileSystem {
     }
 }
 
-pub fn pump_fs_events(fs: Res<FileSystem>, mut events: EventWriter<FsEvent>) {
+pub fn pump_fs_events(fs: Res<FileSystem>, mut events: MessageWriter<FsEvent>) {
     for event in fs.inner.receiver.try_iter() {
         if let Some(event) = event {
-            events.send(event);
+            events.write(event);
         }
     }
 }

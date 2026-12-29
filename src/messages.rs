@@ -1,5 +1,5 @@
 use crate::{gdb::GdbMessage, AtariSlot, AtariSystem, BreakPoint, Debugger, EmulatorState, CPU};
-use bevy::prelude::*;
+use bevy::{log::info, prelude::*, window::PrimaryWindow};
 use emulator_6502::Interface6502;
 use gdbstub_mos_arch::MosRegs;
 use once_cell::sync::Lazy;
@@ -56,8 +56,8 @@ pub fn send_message(msg: Message) {
 
 pub fn events(
     mut query: Query<(&AtariSlot, &mut AtariSystem, &mut CPU, &mut Debugger)>,
-    mut state: ResMut<State<EmulatorState>>,
-    mut windows: ResMut<Windows>,
+    mut state: ResMut<NextState<EmulatorState>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
     ui_config: ResMut<crate::resources::UIConfig>,
 ) {
     let mut _messages = MESSAGES.write();
@@ -100,8 +100,9 @@ pub fn events(
                     debugger.clear_breakpoints();
                 }
                 Message::SetResolution { width, height } => {
-                    let window = windows.get_primary_mut().unwrap();
-                    window.set_resolution(width, height);
+                    if let Ok(mut window) = windows.single_mut() {
+                        window.resolution.set(width, height);
+                    }
                 }
                 Message::Reset {
                     cold,
@@ -115,13 +116,11 @@ pub fn events(
                     debugger.paused = false;
                 }
                 Message::SetState(new_state) => {
-                    let _result = match new_state.as_ref() {
-                        "running" => state.set(EmulatorState::Running),
-                        "idle" => state.set(EmulatorState::Idle),
+                    state.set(match new_state.as_ref() {
+                        "running" => EmulatorState::Running,
+                        "idle" => EmulatorState::Idle,
                         _ => panic!("invalid state requested"),
-                    }
-                    .ok()
-                    .is_some();
+                    });
                 }
                 Message::JoyState { port, dirs, fire } => {
                     atari_system.set_joystick(1, port, dirs, fire)

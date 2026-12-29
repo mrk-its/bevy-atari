@@ -1,4 +1,4 @@
-use bevy::utils::BoxedFuture;
+use bevy::tasks::BoxedFuture;
 use std::{fs::File, io::Read};
 
 #[derive(Default, Clone, Copy)]

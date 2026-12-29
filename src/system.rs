@@ -455,7 +455,7 @@ impl AtariSystem {
             }
             let mut codes = char_to_keycodes(c).to_owned();
             if c.is_ascii_uppercase() {
-                codes.insert(0, KeyCode::LShift);
+                codes.insert(0, KeyCode::ShiftLeft);
             }
             for c in &codes {
                 self.keycodes.push(Some((*c, true)));
@@ -475,7 +475,7 @@ impl AtariSystem {
 
     pub fn handle_keyboard(
         &mut self,
-        keyboard: &mut ResMut<Input<KeyCode>>,
+        keyboard: &mut ButtonInput<KeyCode>,
         cpu: &mut MOS6502,
         config: &EmulatorConfig,
     ) -> bool {
@@ -496,18 +496,18 @@ impl AtariSystem {
         let option = keyboard.pressed(KeyCode::F4);
         self.update_consol(0, (start as u8) | (select as u8) << 1 | (option as u8) << 2);
 
-        let is_shift = keyboard.pressed(KeyCode::LShift) || keyboard.pressed(KeyCode::RShift);
-        let is_ctl = keyboard.pressed(KeyCode::LControl) || keyboard.pressed(KeyCode::RControl);
+        let is_shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+        let is_ctl = keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
         let mut joy_changed = false;
         for ev in keyboard.get_just_pressed() {
             if config.arrows_joystick {
                 joy_changed = joy_changed
-                    || *ev == KeyCode::LShift
-                    || *ev == KeyCode::RShift
-                    || *ev == KeyCode::Up
-                    || *ev == KeyCode::Down
-                    || *ev == KeyCode::Left
-                    || *ev == KeyCode::Right;
+                    || *ev == KeyCode::ShiftLeft
+                    || *ev == KeyCode::ShiftRight
+                    || *ev == KeyCode::ArrowUp
+                    || *ev == KeyCode::ArrowDown
+                    || *ev == KeyCode::ArrowLeft
+                    || *ev == KeyCode::ArrowRight;
             }
             if !joy_changed {
                 irq = irq || self.pokey.key_press(ev, true, is_shift, is_ctl, config);
@@ -517,23 +517,23 @@ impl AtariSystem {
         for ev in keyboard.get_just_released() {
             if config.arrows_joystick {
                 joy_changed = joy_changed
-                    || *ev == KeyCode::LShift
-                    || *ev == KeyCode::RShift
-                    || *ev == KeyCode::Up
-                    || *ev == KeyCode::Down
-                    || *ev == KeyCode::Left
-                    || *ev == KeyCode::Right;
+                    || *ev == KeyCode::ShiftLeft
+                    || *ev == KeyCode::ShiftRight
+                    || *ev == KeyCode::ArrowUp
+                    || *ev == KeyCode::ArrowDown
+                    || *ev == KeyCode::ArrowLeft
+                    || *ev == KeyCode::ArrowRight;
             }
             if !joy_changed {
                 self.pokey.key_press(ev, false, is_shift, is_ctl, config);
             }
         }
         if joy_changed {
-            let fire = keyboard.pressed(KeyCode::LShift) || keyboard.pressed(KeyCode::RShift);
-            let up = keyboard.pressed(KeyCode::Up) as u8;
-            let down = keyboard.pressed(KeyCode::Down) as u8 * 2;
-            let left = keyboard.pressed(KeyCode::Left) as u8 * 4;
-            let right = keyboard.pressed(KeyCode::Right) as u8 * 8;
+            let fire = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+            let up = keyboard.pressed(KeyCode::ArrowUp) as u8;
+            let down = keyboard.pressed(KeyCode::ArrowDown) as u8 * 2;
+            let left = keyboard.pressed(KeyCode::ArrowLeft) as u8 * 4;
+            let right = keyboard.pressed(KeyCode::ArrowRight) as u8 * 8;
             self.set_joystick(2, 0, up | down | left | right, fire);
             irq = false;
         }
@@ -631,74 +631,74 @@ impl Interface6502 for AtariSystem {
 fn char_to_keycodes(c: char) -> &'static [KeyCode] {
     let c = c.to_ascii_uppercase();
     match c {
-        '\u{1f}' => &[KeyCode::Capital],
-        'A' => &[KeyCode::A],
-        'B' => &[KeyCode::B],
-        'C' => &[KeyCode::C],
-        'D' => &[KeyCode::D],
-        'E' => &[KeyCode::E],
-        'F' => &[KeyCode::F],
-        'G' => &[KeyCode::G],
-        'H' => &[KeyCode::H],
-        'I' => &[KeyCode::I],
-        'J' => &[KeyCode::J],
-        'K' => &[KeyCode::K],
-        'L' => &[KeyCode::L],
-        'M' => &[KeyCode::M],
-        'N' => &[KeyCode::N],
-        'O' => &[KeyCode::O],
-        'P' => &[KeyCode::P],
-        'Q' => &[KeyCode::Q],
-        'R' => &[KeyCode::R],
-        'S' => &[KeyCode::S],
-        'T' => &[KeyCode::T],
-        'U' => &[KeyCode::U],
-        'V' => &[KeyCode::V],
-        'W' => &[KeyCode::W],
-        'X' => &[KeyCode::X],
-        'Y' => &[KeyCode::Y],
-        'Z' => &[KeyCode::Z],
-        '0' => &[KeyCode::Key0],
-        '1' => &[KeyCode::Key1],
-        '2' => &[KeyCode::Key2],
-        '3' => &[KeyCode::Key3],
-        '4' => &[KeyCode::Key4],
-        '5' => &[KeyCode::Key5],
-        '6' => &[KeyCode::Key6],
-        '7' => &[KeyCode::Key7],
-        '8' => &[KeyCode::Key8],
-        '9' => &[KeyCode::Key9],
-        '\'' => &[KeyCode::Apostrophe],
+        '\u{1f}' => &[KeyCode::CapsLock],
+        'A' => &[KeyCode::KeyA],
+        'B' => &[KeyCode::KeyB],
+        'C' => &[KeyCode::KeyC],
+        'D' => &[KeyCode::KeyD],
+        'E' => &[KeyCode::KeyE],
+        'F' => &[KeyCode::KeyF],
+        'G' => &[KeyCode::KeyG],
+        'H' => &[KeyCode::KeyH],
+        'I' => &[KeyCode::KeyI],
+        'J' => &[KeyCode::KeyJ],
+        'K' => &[KeyCode::KeyK],
+        'L' => &[KeyCode::KeyL],
+        'M' => &[KeyCode::KeyM],
+        'N' => &[KeyCode::KeyN],
+        'O' => &[KeyCode::KeyO],
+        'P' => &[KeyCode::KeyP],
+        'Q' => &[KeyCode::KeyQ],
+        'R' => &[KeyCode::KeyR],
+        'S' => &[KeyCode::KeyS],
+        'T' => &[KeyCode::KeyT],
+        'U' => &[KeyCode::KeyU],
+        'V' => &[KeyCode::KeyV],
+        'W' => &[KeyCode::KeyW],
+        'X' => &[KeyCode::KeyX],
+        'Y' => &[KeyCode::KeyY],
+        'Z' => &[KeyCode::KeyZ],
+        '0' => &[KeyCode::Digit0],
+        '1' => &[KeyCode::Digit1],
+        '2' => &[KeyCode::Digit2],
+        '3' => &[KeyCode::Digit3],
+        '4' => &[KeyCode::Digit4],
+        '5' => &[KeyCode::Digit5],
+        '6' => &[KeyCode::Digit6],
+        '7' => &[KeyCode::Digit7],
+        '8' => &[KeyCode::Digit8],
+        '9' => &[KeyCode::Digit9],
+        '\'' => &[KeyCode::Quote],
         '.' => &[KeyCode::Period],
         ',' => &[KeyCode::Comma],
-        '*' => &[KeyCode::Asterisk],
-        '\n' => &[KeyCode::Return],
-        ';' => &[KeyCode::Colon],
-        '[' => &[KeyCode::LBracket],
-        ']' => &[KeyCode::RBracket],
+        '*' => &[KeyCode::NumpadMultiply],
+        '\n' => &[KeyCode::Enter],
+        ';' => &[KeyCode::Semicolon],
+        '[' => &[KeyCode::BracketLeft],
+        ']' => &[KeyCode::BracketRight],
         ' ' => &[KeyCode::Space],
-        '+' => &[KeyCode::Plus],
+        '+' => &[KeyCode::NumpadAdd],
         '-' => &[KeyCode::Minus],
-        '_' => &[KeyCode::Underline],
-        '=' => &[KeyCode::Equals],
+        '_' => &[KeyCode::ShiftLeft, KeyCode::Minus],
+        '=' => &[KeyCode::Equal],
         '/' => &[KeyCode::Slash],
         '\\' => &[KeyCode::Backslash],
-        '<' => return &[KeyCode::LShift, KeyCode::Comma],
-        '>' => return &[KeyCode::LShift, KeyCode::Period],
-        '|' => return &[KeyCode::LShift, KeyCode::Backslash],
-        '!' => return &[KeyCode::LShift, KeyCode::Key1],
-        '@' => return &[KeyCode::LShift, KeyCode::Key2],
-        '#' => return &[KeyCode::LShift, KeyCode::Key3],
-        '$' => return &[KeyCode::LShift, KeyCode::Key4],
-        '%' => return &[KeyCode::LShift, KeyCode::Key5],
-        '^' => return &[KeyCode::LShift, KeyCode::Key6],
-        '&' => return &[KeyCode::LShift, KeyCode::Key7],
-        // '*' => return vec![KeyCode::LShift, KeyCode::Key8],
-        '(' => return &[KeyCode::LShift, KeyCode::Key9],
-        ')' => return &[KeyCode::LShift, KeyCode::Key0],
-        '?' => return &[KeyCode::LShift, KeyCode::Slash],
-        ':' => return &[KeyCode::LShift, KeyCode::Colon],
-        '"' => return &[KeyCode::LShift, KeyCode::Apostrophe],
+        '<' => return &[KeyCode::ShiftLeft, KeyCode::Comma],
+        '>' => return &[KeyCode::ShiftLeft, KeyCode::Period],
+        '|' => return &[KeyCode::ShiftLeft, KeyCode::Backslash],
+        '!' => return &[KeyCode::ShiftLeft, KeyCode::Digit1],
+        '@' => return &[KeyCode::ShiftLeft, KeyCode::Digit2],
+        '#' => return &[KeyCode::ShiftLeft, KeyCode::Digit3],
+        '$' => return &[KeyCode::ShiftLeft, KeyCode::Digit4],
+        '%' => return &[KeyCode::ShiftLeft, KeyCode::Digit5],
+        '^' => return &[KeyCode::ShiftLeft, KeyCode::Digit6],
+        '&' => return &[KeyCode::ShiftLeft, KeyCode::Digit7],
+        // '*' => return vec![KeyCode::ShiftLeft, KeyCode::Digit8],
+        '(' => return &[KeyCode::ShiftLeft, KeyCode::Digit9],
+        ')' => return &[KeyCode::ShiftLeft, KeyCode::Digit0],
+        '?' => return &[KeyCode::ShiftLeft, KeyCode::Slash],
+        ':' => return &[KeyCode::ShiftLeft, KeyCode::Semicolon],
+        '"' => return &[KeyCode::ShiftLeft, KeyCode::Quote],
         _ => return &[],
     }
 }

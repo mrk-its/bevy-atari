@@ -2,31 +2,32 @@ use bevy::input::mouse::MouseMotion;
 use bevy_egui::egui;
 use bevy_egui::egui::InnerResponse;
 use bevy_egui::egui::RichText;
-use bevy_egui::EguiContext;
+use bevy_egui::{EguiContexts, EguiTextureHandle};
 
 use crate::config::{EmulatorConfig, GlobalEmulatorConfig};
 use crate::focus::Focused;
 use crate::resources::UIConfig;
-use crate::AtariSlot;
+use crate::ScreenTexture;
 use crate::Debugger;
 use crate::CPU;
 use crate::{system::AtariSystem, time_used_plugin::TimeUsedPlugin};
 
 use bevy::{
-    diagnostic::{Diagnostics, FrameTimeDiagnosticsPlugin},
+    diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     prelude::*,
+    window::PrimaryWindow,
 };
 
 type Response = Option<InnerResponse<Option<()>>>;
 
 fn show_config(
-    egui_context: &mut EguiContext,
+    ctx: &egui::Context,
     config: &mut UIConfig,
     emulator_config: &mut EmulatorConfig,
 ) -> Response {
-    bevy_egui::egui::Window::new("ui")
+    egui::Window::new("ui")
         .anchor(egui::Align2::LEFT_TOP, egui::Vec2::new(16.0, 16.0))
-        .show(egui_context.ctx_mut(), |ui| {
+        .show(ctx, |ui| {
             ui.collapsing("Windows", |ui| {
                 ui.checkbox(&mut config.cpu, "CPU");
                 ui.checkbox(&mut config.antic, "ANTIC");
@@ -58,15 +59,15 @@ fn show_config(
         })
 }
 fn show_debugger(
-    egui_context: &mut EguiContext,
+    ctx: &egui::Context,
     config: &mut UIConfig,
     debugger: &mut Debugger,
     cpu: &CPU,
     system: &mut AtariSystem,
 ) -> Response {
-    bevy_egui::egui::Window::new("Debugger")
+    egui::Window::new("Debugger")
         .open(&mut config.debugger)
-        .show(egui_context.ctx_mut(), |ui| {
+        .show(ctx, |ui| {
             ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
             if ui
                 .button(if debugger.paused {
@@ -94,12 +95,12 @@ fn show_debugger(
         })
 }
 
-fn show_cpu(egui_context: &mut EguiContext, config: &mut UIConfig, cpu: &CPU) -> Response {
+fn show_cpu(ctx: &egui::Context, config: &mut UIConfig, cpu: &CPU) -> Response {
     let cpu = &cpu.cpu;
     let pc = cpu.get_program_counter();
-    bevy_egui::egui::Window::new("CPU")
+    egui::Window::new("CPU")
         .open(&mut config.cpu)
-        .show(egui_context.ctx_mut(), |ui| {
+        .show(ctx, |ui| {
             ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
             let flags = cpu.get_status_register();
             let flags_str = "NV-BDIZC"
@@ -132,13 +133,13 @@ fn show_cpu(egui_context: &mut EguiContext, config: &mut UIConfig, cpu: &CPU) ->
 }
 
 fn show_antic(
-    egui_context: &mut EguiContext,
+    ctx: &egui::Context,
     config: &mut UIConfig,
     atari_system: &mut AtariSystem,
 ) {
-    bevy_egui::egui::Window::new("ANTIC")
+    egui::Window::new("ANTIC")
         .open(&mut config.antic)
-        .show(egui_context.ctx_mut(), |ui| {
+        .show(ctx, |ui| {
             ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
             egui::Grid::new("antic_regs").num_columns(2).show(ui, |ui| {
                 let antic = &atari_system.antic;
@@ -179,13 +180,13 @@ fn show_antic(
 }
 
 fn show_gtia(
-    egui_context: &mut EguiContext,
+    ctx: &egui::Context,
     config: &mut UIConfig,
     atari_system: &mut AtariSystem,
 ) {
-    bevy_egui::egui::Window::new("GTIA")
+    egui::Window::new("GTIA")
         .open(&mut config.gtia)
-        .show(egui_context.ctx_mut(), |ui| {
+        .show(ctx, |ui| {
             ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
 
             egui::Grid::new("gtia_regs").num_columns(4).show(ui, |ui| {
@@ -288,15 +289,15 @@ fn show_gtia(
 }
 
 fn show_disasm(
-    egui_context: &mut EguiContext,
+    ctx: &egui::Context,
     config: &mut UIConfig,
     cpu: &CPU,
     atari_system: &mut AtariSystem,
 ) {
     let pc = cpu.cpu.get_program_counter();
-    bevy_egui::egui::Window::new("Disassembler")
+    egui::Window::new("Disassembler")
         .open(&mut config.disasm)
-        .show(egui_context.ctx_mut(), |ui| {
+        .show(ctx, |ui| {
             let mut bytes: [u8; 48] = [0; 48];
             atari_system.copy_to_slice(pc, &mut bytes);
             ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
@@ -319,16 +320,16 @@ fn show_disasm(
 }
 
 fn show_memory(
-    egui_context: &mut EguiContext,
+    ctx: &egui::Context,
     index: usize,
     config: &mut UIConfig,
     atari_system: &mut AtariSystem,
 ) {
     let mem_config = &mut config.memory[index];
-    bevy_egui::egui::Window::new(format!("Memory{}", index + 1))
+    egui::Window::new(format!("Memory{}", index + 1))
         .open(&mut mem_config.enabled)
         .min_width(600.0)
-        .show(egui_context.ctx_mut(), |ui| {
+        .show(ctx, |ui| {
             let addr = u16::from_str_radix(&mem_config.address, 16).unwrap_or_default();
             let mut bytes: [u8; 256] = [0; 256];
             atari_system.copy_to_slice(addr, &mut bytes);
@@ -350,28 +351,25 @@ fn show_memory(
         });
 }
 
-fn show_screen(egui_context: &mut EguiContext, config: &mut UIConfig, slot: &AtariSlot) {
-    bevy_egui::egui::Window::new("Screen")
+fn show_screen(ctx: &egui::Context, config: &mut UIConfig, texture: egui::TextureId) {
+    egui::Window::new("Screen")
         .open(&mut config.small_screen)
-        .show(egui_context.ctx_mut(), |ui| {
-            ui.add(egui::widgets::Image::new(
-                egui::TextureId::User(slot.0 as u64),
-                [384.0 * 2.0, 240.0 * 2.0],
-            ));
+        .show(ctx, |ui| {
+            ui.image((texture, egui::vec2(384.0 * 2.0, 240.0 * 2.0)));
         });
 }
 
 fn show_reset(
-    egui_context: &mut EguiContext,
+    ctx: &egui::Context,
     config: &mut UIConfig,
     system: &mut AtariSystem,
     cpu: &mut CPU,
 ) -> Response {
-    bevy_egui::egui::Window::new("Reset")
+    egui::Window::new("Reset")
         .title_bar(false)
         .anchor(egui::Align2::CENTER_TOP, egui::Vec2::new(0.0, 16.0))
         .auto_sized()
-        .show(egui_context.ctx_mut(), |ui| {
+        .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut config.basic, "Basic");
                 if ui.button("Reset (Warm)").clicked() {
@@ -385,20 +383,21 @@ fn show_reset(
 }
 
 fn show_fps(
-    egui_context: &mut EguiContext,
+    ctx: &egui::Context,
     config: &mut UIConfig,
-    diagnostics: &Diagnostics,
+    diagnostics: &DiagnosticsStore,
 ) -> Response {
     if !config.fps {
         return None;
     }
-    if let Some(ft) = diagnostics.get(FrameTimeDiagnosticsPlugin::FRAME_TIME) {
-        if let Some(t) = diagnostics.get(TimeUsedPlugin::TIME_USED) {
+    if let Some(ft) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME) {
+        if let Some(t) = diagnostics.get(&TimeUsedPlugin::TIME_USED) {
             if let (Some(ft), Some(t)) = (ft.average(), t.average()) {
-                return bevy_egui::egui::Window::new(format!("fps: {:.1}", 1.0 / ft))
+                let ft = ft / 1000.0; // bevy reports frame time in ms
+                return egui::Window::new(format!("fps: {:.1}", 1.0 / ft))
                     .anchor(egui::Align2::RIGHT_TOP, egui::Vec2::new(-16.0, 16.0))
                     .id(egui::Id::new("fps"))
-                    .show(egui_context.ctx_mut(), |ui| {
+                    .show(ctx, |ui| {
                         ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
                         ui.label(format!(
                             "time: {:4.1} ms {:4.1}%",
@@ -413,17 +412,20 @@ fn show_fps(
 }
 
 pub fn show_ui(
-    mut egui_context: ResMut<EguiContext>,
-    diagnostics: Res<Diagnostics>,
-    mut query: Query<(&mut CPU, &mut AtariSystem, &AtariSlot, &mut Debugger), With<Focused>>,
+    mut contexts: EguiContexts,
+    diagnostics: Res<DiagnosticsStore>,
+    mut query: Query<(&mut CPU, &mut AtariSystem, &ScreenTexture, &mut Debugger), With<Focused>>,
     mut config: ResMut<UIConfig>,
-    mut mouse_motion_events: EventReader<MouseMotion>,
-    windows: Res<Windows>,
+    mut mouse_motion_events: MessageReader<MouseMotion>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut emulator_config: ResMut<GlobalEmulatorConfig>,
 ) {
-    let window = windows.get_primary().unwrap();
-    let cursor_pos = (window.height() - window.cursor_position().unwrap_or_default().y).abs();
-    let mouse_moved = cursor_pos < 100.0 && mouse_motion_events.iter().count() > 0;
+    let cursor_near_top = windows
+        .single()
+        .ok()
+        .and_then(|window| window.cursor_position())
+        .is_some_and(|position| position.y < 100.0);
+    let mouse_moved = mouse_motion_events.read().count() > 0 && cursor_near_top;
     let show_ui = if mouse_moved {
         config.reset_auto_hide()
     } else {
@@ -443,10 +445,15 @@ pub fn show_ui(
             }) => r.hovered(),
         }
     }
-    for (mut cpu, mut atari_system, slot, mut debugger) in query.iter_mut() {
-        let r1 = show_fps(&mut egui_context, &mut config, &diagnostics);
-        let r2 = show_config(&mut egui_context, &mut config, &mut emulator_config.0);
-        show_reset(&mut egui_context, &mut config, &mut atari_system, &mut cpu);
+    if let Some((mut cpu, mut atari_system, texture, mut debugger)) = query.iter_mut().next() {
+        let texture = contexts.add_image(EguiTextureHandle::Strong(texture.0.clone()));
+        let Ok(ctx) = contexts.ctx_mut() else {
+            return;
+        };
+        let ctx = &*ctx;
+        let r1 = show_fps(ctx, &mut config, &diagnostics);
+        let r2 = show_config(ctx, &mut config, &mut emulator_config.0);
+        show_reset(ctx, &mut config, &mut atari_system, &mut cpu);
         let is_collapsed = if let Some(InnerResponse { inner: None, .. }) = r2 {
             true
         } else {
@@ -460,21 +467,20 @@ pub fn show_ui(
             return;
         }
         config.reset_auto_hide();
-        show_screen(&mut egui_context, &mut config, slot);
-        show_cpu(&mut egui_context, &mut config, &cpu);
+        show_screen(ctx, &mut config, texture);
+        show_cpu(ctx, &mut config, &cpu);
         show_debugger(
-            &mut egui_context,
+            ctx,
             &mut config,
             &mut debugger,
             &cpu,
             &mut atari_system,
         );
-        show_antic(&mut egui_context, &mut config, &mut atari_system);
-        show_gtia(&mut egui_context, &mut config, &mut atari_system);
-        show_disasm(&mut egui_context, &mut config, &cpu, &mut atari_system);
+        show_antic(ctx, &mut config, &mut atari_system);
+        show_gtia(ctx, &mut config, &mut atari_system);
+        show_disasm(ctx, &mut config, &cpu, &mut atari_system);
         for index in 0..4 {
-            show_memory(&mut egui_context, index, &mut config, &mut atari_system);
+            show_memory(ctx, index, &mut config, &mut atari_system);
         }
-        break;
     }
 }

@@ -1,4 +1,4 @@
-use bevy::utils::Instant;
+use bevy::platform::time::Instant;
 use std::time::Duration;
 
 use crate::platform::FileSystem;

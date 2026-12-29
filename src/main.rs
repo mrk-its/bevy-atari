@@ -36,39 +36,32 @@ use crate::cartridge::Cartridge;
 
 include!(concat!(env!("OUT_DIR"), "/build_config.rs"));
 
-#[allow(unused_imports)]
-use bevy::{render::view::Visibility, tasks::IoTaskPool, window::WindowResized};
-#[cfg(feature = "egui")]
-use bevy_egui::{EguiContext, EguiPlugin};
-
-#[allow(unused_imports)]
 use bevy::{
-    diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin},
-    log::{Level, LogSettings},
+    app::PluginGroupBuilder,
+    diagnostic::FrameTimeDiagnosticsPlugin,
+    input::InputSystems,
+    log::LogPlugin,
     prelude::*,
-    render::view::Msaa,
-    winit::WinitConfig,
-    DefaultPlugins,
+    render::renderer::RenderDevice,
+    window::{WindowResized, WindowResolution},
 };
-
-use bevy::{
-    render::{camera::OrthographicCameraBundle, renderer::RenderDevice, texture::Image},
-    sprite::SpriteBundle,
-};
-use bevy_atari_antic::AtariAnticPlugin;
+use bevy_atari_antic::{AnticData, AtariAnticPlugin};
+#[cfg(feature = "egui")]
+use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use emulator_6502::{Interface6502, MOS6502};
-// use render::ANTIC_DATA_HANDLE;
-// use render_resources::{AnticData, CustomTexture, SimpleMaterial};
-use bevy_atari_antic::AnticData;
 use focus::Focused;
 use system::{Antic, AtariSystem};
+
+/// PAL frame rate, emulation speed does not depend on display refresh rate
+const FRAME_RATE: f64 = 50.0;
 
 // #[global_allocator]
 // static ALLOC: wee_alloc::WeeAlloc = wee_alloc::WeeAlloc::INIT;
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(States, Default, Clone, Debug, Eq, PartialEq, Hash)]
 pub enum EmulatorState {
     Idle,
+    #[default]
     Running,
 }
 
@@ -184,14 +177,28 @@ pub struct CPU {
 #[derive(Component, Default)]
 pub struct AtariSlot(pub i32);
 
+#[derive(Component, Default)]
+pub struct AnticDataHandle(pub Handle<AnticData>);
+
+/// Atari screen
+#[derive(Component, Default)]
+pub struct ScreenTexture(pub Handle<Image>);
+
+/// Keyboard state seen by the emulator.
+///
+/// Emulated frames are not in sync with displayed ones, so key presses
+/// are collected here until the next emulated frame.
+#[derive(Resource, Default)]
+struct AtariKeyboard(ButtonInput<KeyCode>);
+
 #[derive(Bundle, Default)]
 pub struct AtariBundle {
     slot: AtariSlot,
     system: AtariSystem,
     debugger: Debugger,
     cpu: CPU,
-    antic_data_handle: Handle<AnticData>,
-    texture: Handle<Image>,
+    antic_data_handle: AnticDataHandle,
+    texture: ScreenTexture,
 }
 
 // fn gunzip(data: &[u8]) -> Vec<u8> {
@@ -207,27 +214,40 @@ struct KeyAutoRepeater {
 }
 
 impl KeyAutoRepeater {
-    pub fn pressed<'a>(&mut self, input: &'a Input<KeyCode>) -> impl Iterator<Item = &'a KeyCode> {
-        let just_pressed = input.get_just_pressed().collect::<Vec<_>>();
-        let pressed = input.get_pressed();
-        if just_pressed.len() > 0 {
-            self.timer = Timer::new(Duration::from_secs_f32(0.4), false);
+    pub fn pressed(&mut self, input: &ButtonInput<KeyCode>, delta: Duration) -> Vec<KeyCode> {
+        let just_pressed = input.get_just_pressed().copied().collect::<Vec<_>>();
+        if !just_pressed.is_empty() {
+            self.timer = Timer::from_seconds(0.4, TimerMode::Once);
+            return just_pressed;
         }
-        let finished = self.timer.finished();
-        self.timer.tick(Duration::from_secs_f32(0.02));
-        pressed.filter(move |v| just_pressed.contains(v) || finished)
+        self.timer.tick(delta);
+        if self.timer.is_finished() {
+            input.get_pressed().copied().collect()
+        } else {
+            vec![]
+        }
+    }
+}
+
+fn collect_keys(input: Res<ButtonInput<KeyCode>>, mut keyboard: ResMut<AtariKeyboard>) {
+    for key in input.get_just_pressed() {
+        keyboard.0.press(*key);
+    }
+    for key in input.get_just_released() {
+        keyboard.0.release(*key);
     }
 }
 
 fn debug_keyboard(
     mut query: Query<(&mut Debugger, &mut CPU, &mut AtariSystem), With<Focused>>,
     mut auto_repeat: Local<KeyAutoRepeater>,
-    keyboard: Res<Input<KeyCode>>,
-    mut config: ResMut<UIConfig>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    time: Res<Time<Real>>,
+    config: Res<UIConfig>,
 ) {
-    let is_shift = keyboard.any_pressed([KeyCode::LShift, KeyCode::RShift]);
+    let is_shift = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     if let Some((mut debugger, mut cpu, mut system)) = query.iter_mut().next() {
-        for key_code in auto_repeat.pressed(&keyboard) {
+        for key_code in auto_repeat.pressed(&keyboard, time.delta()) {
             match key_code {
                 KeyCode::F5 => system.reset(&mut cpu.cpu, false, !config.basic),
                 KeyCode::F8 => debugger.paused = !debugger.paused,
@@ -252,17 +272,21 @@ fn atari_system(
         &mut AtariSystem,
         &mut CPU,
         &mut Debugger,
-        &Handle<AnticData>,
+        &AnticDataHandle,
     )>,
     mut antic_data_assets: ResMut<Assets<AnticData>>,
-    mut keyboard: ResMut<Input<KeyCode>>,
+    mut keyboard: ResMut<AtariKeyboard>,
     render_device: Res<RenderDevice>,
     config: Res<EmulatorConfig>,
 ) {
     for (focused, mut atari_system, mut cpu, mut debugger, antic_data_handle) in query.iter_mut() {
         atari_system.configure(&config);
         let mut cpu = &mut cpu.cpu;
-        let antic_data = antic_data_assets.get_mut(antic_data_handle).unwrap();
+        // into_inner marks asset as modified, it is not uploaded to GPU otherwise
+        let antic_data = antic_data_assets
+            .get_mut(&antic_data_handle.0)
+            .unwrap()
+            .into_inner();
 
         antic_data.config.debug_scan_line = atari_system.antic.scan_line as i32 - 8;
         if debugger.paused {
@@ -276,7 +300,7 @@ fn atari_system(
         loop {
             if (atari_system.antic.scan_line, atari_system.antic.cycle) == (0, 0) {
                 if focused.is_some()
-                    && atari_system.handle_keyboard(&mut keyboard, &mut cpu, &config)
+                    && atari_system.handle_keyboard(&mut keyboard.0, &mut cpu, &config)
                 {
                     cpu.interrupt_request();
                 }
@@ -372,6 +396,7 @@ fn atari_system(
             }
         }
     }
+    keyboard.0.clear();
 }
 
 const XEX_LOADER: &[u8; 144] = include_bytes!("../xex_loader/xex_loader.atr");
@@ -452,11 +477,11 @@ fn set_binary(
 #[allow(dead_code)]
 fn fs_events(
     mut query: Query<(&AtariSlot, &mut AtariSystem, &mut CPU, &mut Debugger), With<Focused>>,
-    mut events: EventReader<platform::FsEvent>,
+    mut events: MessageReader<platform::FsEvent>,
     fs: Res<FileSystem>,
 ) {
     for (_atari_slot, mut atari_system, mut cpu, mut _debugger) in query.iter_mut() {
-        for event in events.iter() {
+        for event in events.read() {
             match event {
                 platform::FsEvent::AttachBinary { key, path, data } => {
                     set_binary(&mut atari_system, &mut cpu, &key, path, Some(data));
@@ -478,27 +503,22 @@ fn compute_atari_screen_scale(window_width: f32, window_height: f32) -> bevy::ma
 pub struct FullScreen;
 
 fn setup(
-    window_descriptor: Res<WindowDescriptor>,
     mut commands: Commands,
+    windows: Query<&Window>,
     mut images: ResMut<Assets<Image>>,
     mut antic_data_assets: ResMut<Assets<AnticData>>,
     render_device: Res<RenderDevice>,
-    gdb_channel: Res<Option<gdb::GdbChannel>>,
+    gdb_channel: Res<gdb::GdbChannel>,
     config: Res<EmulatorConfig>,
-    #[cfg(feature = "egui")] mut egui_context: ResMut<EguiContext>,
 ) {
-    let slot = 0;
-
-    let main_image_handle = bevy_atari_antic::create_main_image(&mut *images);
-    let antic_data = AnticData::new(&render_device, main_image_handle.clone(), config.collisions);
-    let antic_data_handle = antic_data_assets.add(antic_data);
-    #[cfg(feature = "egui")]
-    egui_context.set_egui_texture(slot as u64, main_image_handle.clone());
+    let main_image = bevy_atari_antic::create_main_image(&mut images);
+    let antic_data = AnticData::new(&render_device, main_image.clone(), config.collisions);
     let mut atari_bundle = AtariBundle {
-        slot: AtariSlot(slot),
-        antic_data_handle,
+        slot: AtariSlot(0),
+        antic_data_handle: AnticDataHandle(antic_data_assets.add(antic_data)),
+        texture: ScreenTexture(main_image.clone()),
         debugger: Debugger {
-            gdb_sender: (*gdb_channel).as_ref().map(|c| c.0.clone()),
+            gdb_sender: gdb_channel.0.clone(),
             ..Default::default()
         },
         ..Default::default()
@@ -513,51 +533,42 @@ fn setup(
         .reset(&mut atari_bundle.cpu.cpu, true, true);
     // atari_bundle.debugger.breakpoints.push(BreakPoint::IndirectPC(0x2e0));
 
-    let mut entity_commands = commands.spawn();
-    entity_commands.insert_bundle(atari_bundle);
+    let mut entity_commands = commands.spawn(atari_bundle);
     if !config.is_multi() {
         entity_commands.insert(Focused);
     }
-    if slot == 0 {
-        let mut full_screen_sprite = SpriteBundle {
-            texture: main_image_handle,
-            visibility: Visibility { is_visible: true },
-            ..Default::default()
-        };
-        full_screen_sprite.transform.scale =
-            compute_atari_screen_scale(window_descriptor.width, window_descriptor.height);
-        commands.spawn_bundle(full_screen_sprite).insert(FullScreen);
-    }
 
-    let mut camera_bundle = OrthographicCameraBundle::new_2d();
-    // camera_bundle.transform.scale = Vec3::new(1.0 / config.scale, 1.0 / config.scale, 1.0);
-    camera_bundle.transform.scale = Vec3::new(1.0, 1.0, 1.0);
-    camera_bundle.transform.translation = Vec3::new(0.0, 0.0, 0.0);
-    commands.spawn_bundle(camera_bundle);
+    let scale = windows.iter().next().map_or(Vec3::ONE, |window| {
+        compute_atari_screen_scale(window.width(), window.height())
+    });
+    commands.spawn((
+        FullScreen,
+        Sprite::from_image(main_image),
+        Transform::from_scale(scale),
+    ));
+    commands.spawn((Camera2d, Msaa::Off));
 }
 
 pub fn resized_events(
-    mut window_resized_events: EventReader<WindowResized>,
+    mut window_resized_events: MessageReader<WindowResized>,
     mut query: Query<(&mut Transform, &mut Visibility), With<FullScreen>>,
     ui_config: Res<resources::UIConfig>,
 ) {
+    let resized = window_resized_events.read().last();
     for (mut transform, mut visibility) in query.iter_mut() {
-        for event in window_resized_events.iter() {
+        if let Some(event) = resized {
             bevy::log::info!("window resized to {} {}", event.width, event.height);
             transform.scale = compute_atari_screen_scale(event.width, event.height);
         }
-        visibility.is_visible = !ui_config.small_screen;
+        visibility.set_if_neq(if ui_config.small_screen {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        });
     }
 }
 
-// #[bevy_main]
-fn main() {
-    let mut app = App::new();
-    app.add_plugin(config::ConfigPlugin::default());
-    let config: EmulatorConfig = app.world.get_resource::<EmulatorConfig>().unwrap().clone();
-
-    let window_size = Vec2::new(384.0, 240.0) * config.scale;
-
+fn default_plugins(config: &EmulatorConfig) -> PluginGroupBuilder {
     #[allow(unused_mut)]
     let mut log_filter = "wgpu=warn".to_string();
     #[cfg(target_arch = "wasm32")]
@@ -568,87 +579,224 @@ fn main() {
         }
     }
 
-    app.insert_resource(ClearColor(Color::rgb(0.0, 0.0, 0.0)));
-    app.insert_resource(UIConfig {
-        basic: config.basic,
-        ..Default::default()
-    });
-    app.insert_resource(LogSettings {
-        filter: log_filter,
-        level: Level::INFO,
-    });
-    app.insert_resource(Msaa { samples: 1 });
-    app.insert_resource(WindowDescriptor {
-        title: WINDOW_TITLE.to_string(),
-        width: window_size.x,
-        height: window_size.y,
-        // scale_factor_override: Some(1.0),
-        // find out how to enable(?) it on mobile
-        mode: bevy::window::WindowMode::Windowed,
-        #[cfg(target_arch = "wasm32")]
-        resizable: false,
-        #[cfg(target_arch = "wasm32")]
-        canvas: Some("#bevy-canvas".to_string()),
-        vsync: false,
-        ..Default::default()
-    });
+    let window_size = Vec2::new(384.0, 240.0) * config.scale;
+    DefaultPlugins
+        .set(LogPlugin {
+            filter: log_filter,
+            ..Default::default()
+        })
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: WINDOW_TITLE.to_string(),
+                resolution: WindowResolution::new(window_size.x as u32, window_size.y as u32),
+                #[cfg(target_arch = "wasm32")]
+                resizable: false,
+                #[cfg(target_arch = "wasm32")]
+                canvas: Some("#bevy-canvas".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+}
 
-    app.add_plugins(DefaultPlugins);
+fn create_app(plugins: impl FnOnce(&EmulatorConfig) -> PluginGroupBuilder) -> App {
+    let mut app = App::new();
+    app.add_plugins(config::ConfigPlugin);
+    let config = app.world().resource::<EmulatorConfig>().clone();
+
+    app.insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(UIConfig {
+            basic: config.basic,
+            ..Default::default()
+        })
+        .init_resource::<AtariKeyboard>()
+        .add_plugins(plugins(&config))
+        .insert_resource(Time::<Fixed>::from_hz(FRAME_RATE))
+        // do not try to catch up after longer stalls (inactive browser tab for example)
+        .insert_resource(Time::<Virtual>::from_max_delta(Duration::from_millis(100)))
+        .init_state::<EmulatorState>()
+        .add_plugins((
+            AtariAnticPlugin,
+            time_used_plugin::TimeUsedPlugin,
+            FrameTimeDiagnosticsPlugin::default(),
+            gdb::GdbPlugin,
+        ))
+        .add_message::<platform::FsEvent>()
+        .insert_resource(FileSystem::new())
+        .add_systems(Startup, setup)
+        .add_systems(
+            PreUpdate,
+            (collect_keys, gamepad::update).after(InputSystems),
+        )
+        .add_systems(
+            FixedUpdate,
+            atari_system.run_if(in_state(EmulatorState::Running)),
+        )
+        .add_systems(
+            Update,
+            (
+                messages::events,
+                platform::pump_fs_events,
+                fs_events,
+                debug_keyboard,
+                resized_events,
+            )
+                .chain(),
+        );
 
     #[cfg(feature = "egui")]
-    app.add_plugin(EguiPlugin).add_system(ui::show_ui.system());
-    app.add_system(resized_events.system());
-
-    app.add_plugin(AtariAnticPlugin {
-        collisions: config.collisions,
-    });
-
-    app.add_plugin(time_used_plugin::TimeUsedPlugin);
-    app.insert_resource(WinitConfig {
-        force_fps: Some(50.0),
-        ..Default::default()
-    });
-
-    app.add_plugin(FrameTimeDiagnosticsPlugin::default());
-    // app.add_plugin(LogDiagnosticsPlugin::default());
+    app.add_plugins(EguiPlugin::default())
+        .add_systems(EguiPrimaryContextPass, ui::show_ui);
 
     if config.is_multi() {
-        app.add_system(focus::update.system())
-            .add_startup_system(focus::setup.system());
+        app.add_systems(Startup, focus::setup)
+            .add_systems(Update, focus::update);
+    }
+    app
+}
+
+fn main() {
+    create_app(default_plugins).run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::{
+        input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState,
+        },
+        render::gpu_readback::{Readback, ReadbackComplete},
+        time::TimeUpdateStrategy,
+        window::ExitCondition,
+        winit::WinitPlugin,
+    };
+    use std::collections::HashSet;
+
+    #[derive(Resource, Default)]
+    struct Picture(Vec<u8>);
+
+    fn update(app: &mut App, frames: usize) {
+        for _ in 0..frames {
+            app.update();
+        }
     }
 
-    app.add_plugin(gdb::GdbPlugin::default());
+    fn send_key(app: &mut App, key_code: KeyCode, state: ButtonState) {
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::F3,
+            state,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    }
 
-    app.add_system(messages::events.system());
+    /// Returns the current screen (RGBA), emulation is stopped while it is being read
+    fn screenshot(app: &mut App, name: &str) -> Vec<u8> {
+        let set_state = |app: &mut App, state| {
+            app.world_mut()
+                .resource_mut::<NextState<EmulatorState>>()
+                .set(state)
+        };
+        set_state(app, EmulatorState::Idle);
+        app.insert_resource(Picture::default());
+        update(app, 3);
+        let world = app.world_mut();
+        let image = world.query::<&ScreenTexture>().single(world).unwrap().0.clone();
+        let readback = world
+            .spawn(Readback::texture(image))
+            .observe(
+                |event: On<ReadbackComplete>, mut picture: ResMut<Picture>| {
+                    picture.0 = event.data.clone();
+                },
+            )
+            .id();
+        for _ in 0..200 {
+            app.update();
+            if !app.world().resource::<Picture>().0.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.world_mut().despawn(readback);
+        set_state(app, EmulatorState::Running);
 
-    let task_pool = app
-        .world
-        .get_resource::<IoTaskPool>()
-        .expect("IoTaskPool")
-        .0
-        .clone();
+        let picture = app.world().resource::<Picture>().0.clone();
+        assert_eq!(picture.len(), 384 * 240 * 4);
+        if let Ok(dir) = std::env::var("DUMP_DIR") {
+            let mut ppm = b"P6 384 240 255\n".to_vec();
+            ppm.extend(picture.chunks_exact(4).flat_map(|c| &c[..3]));
+            std::fs::write(format!("{dir}/{name}.ppm"), ppm).unwrap();
+        }
+        picture
+    }
 
-    app.add_event::<platform::FsEvent>();
-    app.add_system(platform::pump_fs_events);
-    app.add_system(fs_events);
+    /// Returns indices of blinking (selected) Self Test menu items
+    fn blinking_items(app: &mut App) -> Vec<usize> {
+        let mut colors: [HashSet<Vec<u8>>; 4] = Default::default();
+        for _ in 0..12 {
+            update(app, 7);
+            let picture = screenshot(app, "blink");
+            let background = &picture[..4];
+            for (item, colors) in colors.iter_mut().enumerate() {
+                let start = (98 + item * 16) * 384 * 4;
+                let color = picture[start..start + 8 * 384 * 4]
+                    .chunks_exact(4)
+                    .find(|color| *color != background)
+                    .unwrap();
+                colors.insert(color.to_vec());
+            }
+        }
+        (0..4).filter(|item| colors[*item].len() > 1).collect()
+    }
 
-    let fs = platform::FileSystem::new(task_pool.clone());
-    // fs.attach_binary("osrom", "os.rom");
-    // fs.attach_binary("car", "flob.1.0.3b.car");
+    /// Boots the os rom without any window, set DUMP_DIR=<path> to store screenshots
+    #[test]
+    fn boots_to_self_test() {
+        let mut app = create_app(|config| {
+            default_plugins(config)
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    ..Default::default()
+                })
+                .disable::<WinitPlugin>()
+        });
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(
+            Duration::from_secs_f64(1.0 / FRAME_RATE),
+        ));
+        app.finish();
+        app.cleanup();
+        app.update();
 
-    app.insert_resource(fs);
+        messages::send_message(messages::Message::BinaryData {
+            key: "osrom".to_string(),
+            path: "os.rom".to_string(),
+            data: Some(include_bytes!("../os.rom").to_vec()),
+            slot: None,
+        });
+        messages::send_message(messages::Message::Reset {
+            cold: true,
+            disable_basic: Some(true),
+        });
+        update(&mut app, 400);
 
-    // #[cfg(target_arch = "wasm32")]
-    // app.add_system_to_stage(CoreStage::PreUpdate, local_config);
+        let menu = screenshot(&mut app, "menu");
+        // background, title, menu, lines and highlighted keys
+        let colors = menu.chunks_exact(4).collect::<HashSet<_>>();
+        assert_eq!(colors.len(), 5);
 
-    app.add_startup_system(setup)
-        // .add_startup_system(debug::setup.system())
-        .add_state(EmulatorState::Running)
-        .add_system_to_stage(CoreStage::PreUpdate, gamepad::update.system())
-        .add_system_set(
-            SystemSet::on_update(EmulatorState::Running)
-                .with_system(atari_system.system().label("run_atari")),
-        )
-        .add_system(debug_keyboard.system())
-        .run();
+        assert_eq!(blinking_items(&mut app), [0]);
+
+        // F3 (SELECT) moves menu selection
+        send_key(&mut app, KeyCode::F3, ButtonState::Pressed);
+        update(&mut app, 10);
+        send_key(&mut app, KeyCode::F3, ButtonState::Released);
+        update(&mut app, 10);
+        assert_eq!(blinking_items(&mut app), [1]);
+        screenshot(&mut app, "select");
+    }
 }

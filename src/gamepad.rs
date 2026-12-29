@@ -1,44 +1,33 @@
 use bevy::prelude::*;
 
-use bevy::prelude::GamepadButtonType;
-
 use crate::focus::Focused;
 use crate::system::AtariSystem;
 
-pub fn update(
-    mut query: Query<&mut AtariSystem, With<Focused>>,
-    gamepad_buttons: Res<Input<GamepadButton>>,
-    axis: Res<Axis<GamepadAxis>>,
-) {
+const AXIS_THRESHOLD: f32 = 0.5;
+
+pub fn update(mut query: Query<&mut AtariSystem, With<Focused>>, gamepads: Query<&Gamepad>) {
     for mut atari_system in query.iter_mut() {
         let mut consol = 0;
-        let axis_threshold = 0.5;
-        for idx in 0..2 {
-            let pad = Gamepad(idx);
-            let stick_x = axis
-                .get(GamepadAxis(pad, GamepadAxisType::LeftStickX))
-                .unwrap_or_default();
-            let stick_y = axis
-                .get(GamepadAxis(pad, GamepadAxisType::LeftStickY))
-                .unwrap_or_default();
-
-            let up = gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::DPadUp))
-                || stick_y >= axis_threshold;
-            let down = gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::DPadDown))
-                || stick_y <= -axis_threshold;
-            let left = gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::DPadLeft))
-                || stick_x <= -axis_threshold;
-            let right = gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::DPadRight))
-                || stick_x >= axis_threshold;
-            let dirs = up as u8 | down as u8 * 2 | left as u8 * 4 | right as u8 * 8;
-            let fire = gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::East))
-                || gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::LeftTrigger))
-                || gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::RightTrigger));
-
-            atari_system.set_joystick(0, idx, dirs, fire);
-            consol |= gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::South)) as u8
-                + gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::North)) as u8 * 2
-                + gamepad_buttons.pressed(GamepadButton(pad, GamepadButtonType::West)) as u8 * 4;
+        for port in 0..2 {
+            let mut dirs = 0;
+            let mut fire = false;
+            if let Some(pad) = gamepads.iter().nth(port) {
+                let stick = pad.left_stick();
+                let up = pad.pressed(GamepadButton::DPadUp) || stick.y >= AXIS_THRESHOLD;
+                let down = pad.pressed(GamepadButton::DPadDown) || stick.y <= -AXIS_THRESHOLD;
+                let left = pad.pressed(GamepadButton::DPadLeft) || stick.x <= -AXIS_THRESHOLD;
+                let right = pad.pressed(GamepadButton::DPadRight) || stick.x >= AXIS_THRESHOLD;
+                dirs = up as u8 | down as u8 * 2 | left as u8 * 4 | right as u8 * 8;
+                fire = pad.any_pressed([
+                    GamepadButton::East,
+                    GamepadButton::LeftTrigger,
+                    GamepadButton::RightTrigger,
+                ]);
+                consol |= pad.pressed(GamepadButton::South) as u8
+                    | pad.pressed(GamepadButton::North) as u8 * 2
+                    | pad.pressed(GamepadButton::West) as u8 * 4;
+            }
+            atari_system.set_joystick(0, port, dirs, fire);
         }
         atari_system.update_consol(1, consol);
     }

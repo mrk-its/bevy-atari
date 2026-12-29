@@ -5,7 +5,6 @@ CARGO_WASM_PATH = "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/${ENV_DIR}/${CARGO
 CARGO_PROFILE = "dev"
 TARGET_DIR = "target"
 CARGO_MANIFEST_DIR = "${CARGO_MAKE_WORKING_DIRECTORY}"
-RUSTFLAGS="--cfg=web_sys_unstable_apis"
 
 [env.release]
 CARGO_RELEASE_ARGS = "--release"
@@ -16,42 +15,41 @@ command = "env"
 [tasks.basic-http-server]
 install_crate = {crate_name = "basic-http-server", binary = "basic-http-server", test_arg="--help"}
 
+# has to be the same version as wasm-bindgen in Cargo.lock
 [tasks.wasm-bindgen-cli]
 command = "cargo"
-args = ["install", "wasm-bindgen-cli", "--version", "0.2.80", "--root", "."]
+args = ["install", "wasm-bindgen-cli", "--version", "0.2.131", "--root", "."]
 
 [tasks.add-wasm32-target]
 args = ["target", "install", "wasm32-unknown-unknown"]
 command = "rustup"
 
-[tasks.cargo-build-webgl]
+[tasks.cargo-build-webgpu]
 args = ["build", "--target", "wasm32-unknown-unknown", "@@split(CARGO_RELEASE_ARGS, )"]
 command = "cargo"
+dependencies = ["add-wasm32-target"]
 
-[tasks.build-webgl]
+# fallback for browsers without WebGPU
+[tasks.cargo-build-webgl2]
+args = ["build", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "egui,webgl2", "@@split(CARGO_RELEASE_ARGS, )"]
+command = "cargo"
+dependencies = ["add-wasm32-target"]
+
+[tasks.wasm-bindgen]
 args = ["--out-dir", "web/wasm", "--out-name", "wasm", "--target", "web", "--no-typescript", "${CARGO_WASM_PATH}"]
 command = "bin/wasm-bindgen"
-dependencies = ["cargo-build-webgl", "wasm-bindgen-cli", "add-wasm32-target"]
+dependencies = ["wasm-bindgen-cli"]
 
-[tasks.build-webgl-sha1]
+[tasks.wasm-sha1]
 script = "sed -i \"s/'wasm_bg.wasm'/'wasm_bg.wasm?sha1=$(git rev-parse HEAD)'/\" web/wasm/wasm.js"
-dependencies = ["build-webgl"]
-
-[tasks.cargo-build-webgpu]
-args = ["build", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "webgpu,egui,gamepad", "@@split(CARGO_RELEASE_ARGS, )"]
-command = "cargo"
 
 [tasks.build-webgpu]
-args = ["--out-dir", "${TARGET_DIR}", "--out-name", "wasm", "--target", "web", "--no-typescript", "${CARGO_WASM_PATH}"]
-command = "bin/wasm-bindgen"
-dependencies = ["cargo-build-webgpu", "wasm-bindgen-cli", "add-wasm32-target"]
+run_task = {name = ["cargo-build-webgpu", "wasm-bindgen", "wasm-sha1"]}
 
-[tasks.build-webgpu-sha1]
-script = "sed -i \"s/'wasm_bg.wasm'/'wasm_bg.wasm?sha1=$(git rev-parse HEAD)'/\" ${TARGET_DIR}/wasm.js"
-dependencies = ["build-webgpu"]
+[tasks.build-webgl2]
+run_task = {name = ["cargo-build-webgl2", "wasm-bindgen", "wasm-sha1"]}
 
 [tasks.build-native]
-# args = ["build", "--features", "native", "@@split(CARGO_RELEASE_ARGS, )"]
 args = ["build", "--release", "--no-default-features"]
 command = "cargo"
 
@@ -62,7 +60,12 @@ command = "cargo"
 [tasks.serve]
 command = "basic-http-server"
 args = ["-x", "web"]
-dependencies = ["build-webgl-sha1", "basic-http-server"]
+dependencies = ["build-webgpu", "basic-http-server"]
+
+[tasks.serve-webgl2]
+command = "basic-http-server"
+args = ["-x", "web"]
+dependencies = ["build-webgl2", "basic-http-server"]
 
 [tasks.test]
 disabled = true

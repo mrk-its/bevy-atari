@@ -1,8 +1,8 @@
 #[allow(unused_imports)]
-use bevy::prelude::{info, Local, Plugin, Res, ResMut};
+use bevy::prelude::{info, Local, Plugin, Res, ResMut, Resource};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Resource, Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct EmulatorConfig {
     #[serde(default = "default_true")]
     pub collisions: bool,
@@ -63,6 +63,7 @@ impl EmulatorConfig {
     }
 }
 
+#[derive(Resource)]
 pub struct GlobalEmulatorConfig(pub EmulatorConfig);
 
 pub fn merge(global: &EmulatorConfig, local: &LocalEmulatorConfig) -> EmulatorConfig {
@@ -152,7 +153,7 @@ fn store_config(config: Res<GlobalEmulatorConfig>, mut local: Local<Option<Emula
 pub struct ConfigPlugin;
 
 #[cfg(target_arch = "wasm32")]
-#[derive(Default)]
+#[derive(Resource, Default)]
 struct PrevState {
     hash: String,
     config: String,
@@ -161,7 +162,7 @@ struct PrevState {
 impl Plugin for ConfigPlugin {
     #[cfg(target_arch = "wasm32")]
     fn build(&self, app: &mut bevy::prelude::App) {
-        use bevy::prelude::CoreStage;
+        use bevy::prelude::{PostUpdate, PreUpdate};
 
         let mut prev_state = PrevState::default();
         let mut emulator_config: EmulatorConfig = serde_json::from_str("{}").unwrap();
@@ -170,8 +171,8 @@ impl Plugin for ConfigPlugin {
         app.insert_resource(prev_state);
         app.insert_resource(emulator_config);
         app.insert_resource(global_config);
-        app.add_system_to_stage(CoreStage::PreUpdate, read_config);
-        app.add_system_to_stage(CoreStage::PostUpdate, store_config);
+        app.add_systems(PreUpdate, read_config);
+        app.add_systems(PostUpdate, store_config);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

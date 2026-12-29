@@ -44,3 +44,14 @@ cargo install cargo-make
 cargo make serve
 ```
 and point your browser [here](http://127.0.0.1:4000/).
+
+This builds the WebGPU version. For browsers without WebGPU there is a WebGL2 one:
+```
+cargo make serve-webgl2
+```
+
+### Native build
+```
+EMBED_BINARIES='osrom=os.rom' cargo run --release --target x86_64-unknown-linux-gnu
+```
+(`--target` is needed because `.cargo/config.toml` defaults to wasm)

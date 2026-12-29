@@ -1,3 +1,4 @@
+#[derive(bevy::prelude::Resource)]
 pub struct UIConfig {
     pub auto_hide_cnt: usize,
     pub memory: [MemoryConfig; 4],

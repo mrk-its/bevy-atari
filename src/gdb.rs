@@ -2,7 +2,7 @@ use crossbeam_channel::{Receiver, Sender};
 use std::collections::HashMap;
 use std::time::Duration;
 
-use bevy::prelude::{info, warn, Plugin};
+use bevy::prelude::{info, warn, Plugin, Resource};
 
 use crate::messages::{send_message, Message};
 use crate::BreakPoint;
@@ -30,7 +30,8 @@ pub enum GdbMessage {
 }
 
 pub type GdbSender = Sender<GdbMessage>;
-pub struct GdbChannel(pub GdbSender);
+#[derive(Resource)]
+pub struct GdbChannel(pub Option<GdbSender>);
 
 #[derive(Debug)]
 enum TargetState {
@@ -377,8 +378,7 @@ impl Plugin for GdbPlugin {
     #[cfg(not(target_arch = "wasm32"))]
     fn build(&self, app: &mut bevy::prelude::App) {
         let (sender, receiver) = crossbeam_channel::unbounded();
-        let gdb_channel = Some(GdbChannel(sender));
-        app.insert_resource(gdb_channel);
+        app.insert_resource(GdbChannel(Some(sender)));
 
         let mut target = Emu::new(receiver);
         std::thread::spawn(move || loop {
@@ -392,6 +392,6 @@ impl Plugin for GdbPlugin {
     }
     #[cfg(target_arch = "wasm32")]
     fn build(&self, app: &mut bevy::prelude::App) {
-        app.insert_resource(None as Option<GdbChannel>);
+        app.insert_resource(GdbChannel(None));
     }
 }

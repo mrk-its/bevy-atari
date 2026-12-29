@@ -1,18 +1,14 @@
 use crate::system::AtariSystem;
-use bevy::prelude::MouseButton;
 use bevy::prelude::*;
-use bevy::render::camera::Camera;
-use bevy::render::texture::Image;
-use bevy::sprite::{Sprite, SpriteBundle};
-use bevy_atari_antic::wgpu::Extent3d;
+use bevy::window::PrimaryWindow;
 
 #[derive(Component, Default)]
 pub struct Focused;
 
 pub fn update(
-    windows: Res<Windows>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
-    mouse_buttons: Res<Input<MouseButton>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
     mut query: Query<
         (Entity, &mut AtariSystem, &Transform, Option<&Focused>),
         (Without<Focus>, Without<Camera>),
@@ -29,7 +25,7 @@ pub fn update(
     if !mouse_buttons.just_pressed(MouseButton::Left) {
         return;
     }
-    let window = if let Some(window) = windows.get_primary() {
+    let window = if let Ok(window) = windows.single() {
         window
     } else {
         return;
@@ -39,12 +35,10 @@ pub fn update(
     } else {
         return;
     };
-    let phy_width = window.physical_width() as f32;
-    let phy_height = window.physical_height() as f32;
-
+    // window coordinates have origin in the top left corner
     let cursor_position = Vec3::new(
-        cursor_position.x - phy_width / 2.0,
-        cursor_position.y - phy_height / 2.0,
+        cursor_position.x - window.width() / 2.0,
+        window.height() / 2.0 - cursor_position.y,
         0.0,
     );
 
@@ -81,31 +75,10 @@ pub fn update(
 #[derive(Component)]
 pub struct Focus;
 
-pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let image = Image::new(
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        bevy_atari_antic::wgpu::TextureDimension::D2,
-        vec![0, 0, 255, 255],
-        bevy_atari_antic::wgpu::TextureFormat::Rgba8UnormSrgb,
-    );
-    let texture = images.add(image);
-    commands
-        .spawn()
-        .insert(Focus {})
-        .insert_bundle(SpriteBundle {
-            sprite: Sprite {
-                custom_size: Some(Vec2::new(384.0 + 4.0, 240.0 + 4.0)),
-                ..Default::default()
-            },
-            texture,
-            transform: Transform {
-                translation: Vec3::new(0.0, 0.0, 100.0),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+pub fn setup(mut commands: Commands) {
+    commands.spawn((
+        Focus,
+        Sprite::from_color(Color::srgb(0.0, 0.0, 1.0), Vec2::new(384.0 + 4.0, 240.0 + 4.0)),
+        Transform::from_xyz(0.0, 0.0, 100.0),
+    ));
 }

@@ -1,5 +1,5 @@
 use crate::js_api;
-use bevy::utils::BoxedFuture;
+use bevy::tasks::BoxedFuture;
 use wasm_bindgen::JsValue;
 
 #[derive(Default, Clone, Copy)]

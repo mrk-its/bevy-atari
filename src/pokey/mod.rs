@@ -206,32 +206,32 @@ impl Pokey {
         let mut is_shift = is_shift;
 
         let kbcode = match *event {
-            KeyCode::Key1 => 0x1f,
-            KeyCode::Key2 => {
+            KeyCode::Digit1 => 0x1f,
+            KeyCode::Digit2 => {
                 if is_shift {
                     0x35
                 } else {
                     0x1e
                 }
             }
-            KeyCode::Key3 => 0x1a,
-            KeyCode::Key4 => 0x18,
-            KeyCode::Key5 => 0x1d,
-            KeyCode::Key6 => {
+            KeyCode::Digit3 => 0x1a,
+            KeyCode::Digit4 => 0x18,
+            KeyCode::Digit5 => 0x1d,
+            KeyCode::Digit6 => {
                 if is_shift {
                     0x07
                 } else {
                     0x1b
                 }
             }
-            KeyCode::Key7 => {
+            KeyCode::Digit7 => {
                 if is_shift {
                     0x1b
                 } else {
                     0x33
                 }
             }
-            KeyCode::Key8 => {
+            KeyCode::Digit8 => {
                 if is_shift {
                     is_shift = false;
                     0x7
@@ -239,46 +239,45 @@ impl Pokey {
                     0x35
                 }
             }
-            KeyCode::Key9 => 0x30,
-            KeyCode::Key0 => 0x32,
-            KeyCode::A => 0x3f,
-            KeyCode::B => 0x15,
-            KeyCode::C => 0x12,
-            KeyCode::D => 0x3a,
-            KeyCode::E => 0x2a,
-            KeyCode::F => 0x38,
-            KeyCode::G => 0x3d,
-            KeyCode::H => 0x39,
-            KeyCode::I => 0x0d,
-            KeyCode::J => 0x01,
-            KeyCode::K => 0x05,
-            KeyCode::L => 0x00,
-            KeyCode::M => 0x25,
-            KeyCode::N => 0x23,
-            KeyCode::O => 0x08,
-            KeyCode::P => 0x0a,
-            KeyCode::Q => 0x2f,
-            KeyCode::R => 0x28,
-            KeyCode::S => 0x3e,
-            KeyCode::T => 0x2d,
-            KeyCode::U => 0x0b,
-            KeyCode::V => 0x10,
-            KeyCode::W => 0x2e,
-            KeyCode::X => 0x16,
-            KeyCode::Y => 0x2b,
-            KeyCode::Z => 0x17,
+            KeyCode::Digit9 => 0x30,
+            KeyCode::Digit0 => 0x32,
+            KeyCode::KeyA => 0x3f,
+            KeyCode::KeyB => 0x15,
+            KeyCode::KeyC => 0x12,
+            KeyCode::KeyD => 0x3a,
+            KeyCode::KeyE => 0x2a,
+            KeyCode::KeyF => 0x38,
+            KeyCode::KeyG => 0x3d,
+            KeyCode::KeyH => 0x39,
+            KeyCode::KeyI => 0x0d,
+            KeyCode::KeyJ => 0x01,
+            KeyCode::KeyK => 0x05,
+            KeyCode::KeyL => 0x00,
+            KeyCode::KeyM => 0x25,
+            KeyCode::KeyN => 0x23,
+            KeyCode::KeyO => 0x08,
+            KeyCode::KeyP => 0x0a,
+            KeyCode::KeyQ => 0x2f,
+            KeyCode::KeyR => 0x28,
+            KeyCode::KeyS => 0x3e,
+            KeyCode::KeyT => 0x2d,
+            KeyCode::KeyU => 0x0b,
+            KeyCode::KeyV => 0x10,
+            KeyCode::KeyW => 0x2e,
+            KeyCode::KeyX => 0x16,
+            KeyCode::KeyY => 0x2b,
+            KeyCode::KeyZ => 0x17,
             KeyCode::Escape => 0x1c,
-            KeyCode::Capital => 0x3c,
-            // KeyCode::LControl => {}
-            // KeyCode::LShift => {}
-            // KeyCode::RControl => {}
-            // KeyCode::RShift => {}
-            KeyCode::Back => 0x34,
-            KeyCode::Return => 0x0c,
+            KeyCode::CapsLock => 0x3c,
+            // KeyCode::ControlLeft => {}
+            // KeyCode::ShiftLeft => {}
+            // KeyCode::ControlRight => {}
+            // KeyCode::ShiftRight => {}
+            KeyCode::Backspace => 0x34,
+            KeyCode::Enter => 0x0c,
             KeyCode::Space => 0x21,
-            KeyCode::Asterisk => 0x07,
-            KeyCode::Plus => 0x06,
-            KeyCode::Colon => 0x02,
+            KeyCode::NumpadMultiply => 0x07,
+            KeyCode::NumpadAdd => 0x06,
             KeyCode::Comma => {
                 if is_shift {
                     is_shift = false;
@@ -299,15 +298,15 @@ impl Pokey {
             KeyCode::Slash => 0x26,
             KeyCode::Tab => 0x2c,
             KeyCode::Minus => 0x0e,
-            KeyCode::LBracket => {
+            KeyCode::BracketLeft => {
                 is_shift = true;
                 0x20
             }
-            KeyCode::RBracket => {
+            KeyCode::BracketRight => {
                 is_shift = true;
                 0x22
             }
-            KeyCode::Equals => {
+            KeyCode::Equal => {
                 if is_shift {
                     is_shift = false;
                     0x06
@@ -315,7 +314,7 @@ impl Pokey {
                     0x0f
                 }
             }
-            KeyCode::Apostrophe => {
+            KeyCode::Quote => {
                 if is_shift {
                     0x1e
                 } else {
@@ -341,20 +340,20 @@ impl Pokey {
                 }
                 return is_pressed;
             }
-            // KeyCode::Capital => 0x3c,
-            KeyCode::Up => {
+            // KeyCode::CapsLock => 0x3c,
+            KeyCode::ArrowUp => {
                 is_ctl = (is_ctl || config.arrows_force_ctl) ^ config.arrows_neg_ctl;
                 0x0e
             }
-            KeyCode::Down => {
+            KeyCode::ArrowDown => {
                 is_ctl = (is_ctl || config.arrows_force_ctl) ^ config.arrows_neg_ctl;
                 0x0f
             }
-            KeyCode::Left => {
+            KeyCode::ArrowLeft => {
                 is_ctl = (is_ctl || config.arrows_force_ctl) ^ config.arrows_neg_ctl;
                 0x06
             }
-            KeyCode::Right => {
+            KeyCode::ArrowRight => {
                 is_ctl = (is_ctl || config.arrows_force_ctl) ^ config.arrows_neg_ctl;
                 0x07
             }
