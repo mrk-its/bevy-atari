@@ -24,6 +24,10 @@ pub struct EmulatorConfig {
 
     #[serde(default)]
     pub basic: bool,
+
+    /// run six emulators displayed on sides of a cube, it is checked on start only
+    #[serde(default)]
+    pub cube: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -48,6 +52,9 @@ pub struct LocalEmulatorConfig {
 
     #[serde(default)]
     pub basic: Option<bool>,
+
+    #[serde(default)]
+    pub cube: Option<bool>,
 }
 
 fn default_scale() -> f32 {

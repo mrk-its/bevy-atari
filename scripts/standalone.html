@@ -57,6 +57,9 @@
 
       const gzipped = new Blob([decode($("wasm").textContent)]).stream();
       const wasm = await new Response(gzipped.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      // the emulator reads its configuration from the fragment
+      const config = "@CONFIG@";
+      if (config) location.hash = config;
       try {
         await wasm_bindgen({ module_or_path: wasm });
       } catch (e) {
@@ -65,8 +68,10 @@
       }
 
       wasm_bindgen.set_state("idle");
-      for (const { key, name, data } of JSON.parse($("files").textContent))
-        wasm_bindgen.set_binary_data(key, name, decode(data));
+      // files without slots are loaded to all emulators
+      for (const { key, name, data, slots = [undefined] } of JSON.parse($("files").textContent))
+        for (const slot of slots)
+          wasm_bindgen.set_binary_data(key, name, decode(data), slot);
       wasm_bindgen.reset(true);
       wasm_bindgen.set_state("running");
       $("bevy-canvas").focus();

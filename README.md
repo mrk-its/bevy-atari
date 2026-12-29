@@ -52,11 +52,19 @@ cargo make serve-webgl2
 
 ### Standalone html file
 ```
-cargo make standalone laser_demo.xex
+cargo make standalone demos/laser_demo.xex
 ```
 creates `target/standalone/laser_demo.html`: a single file with the emulator (WebGL2 version), OS ROM and the given
 program. It does not need a web server or network, just open it in the browser. Any `.xex`, `.atr`, `.car` and `.rom`
 files can be given, changes made to disk images are not saved. Python 3 is required.
+
+### Cube
+```
+cargo make standalone-cube first.xex second.xex ...
+```
+creates `target/standalone/cube.html` with up to six programs running in parallel on sides of a rotating cube (they are
+repeated if there are less than six of them). Drag the cube to rotate it by hand, the front side has sound and keyboard.
+The normal web page can do the same: `#cube=true&&xex@0=<url>&&xex@1=<url>...`
 
 ### Native build
 ```

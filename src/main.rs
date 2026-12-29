@@ -7,6 +7,7 @@ mod atari800_state;
 pub mod atr;
 mod cartridge;
 pub mod config;
+mod cube;
 pub mod gamepad;
 pub mod gdb;
 pub mod gtia;
@@ -511,42 +512,48 @@ fn setup(
     gdb_channel: Res<gdb::GdbChannel>,
     config: Res<EmulatorConfig>,
 ) {
-    let main_image = bevy_atari_antic::create_main_image(&mut images);
-    let antic_data = AnticData::new(&render_device, main_image.clone(), config.collisions);
-    let mut atari_bundle = AtariBundle {
-        slot: AtariSlot(0),
-        antic_data_handle: AnticDataHandle(antic_data_assets.add(antic_data)),
-        texture: ScreenTexture(main_image.clone()),
-        debugger: Debugger {
-            gdb_sender: gdb_channel.0.clone(),
+    let n_ataris = if config.cube { cube::N_SIDES } else { 1 };
+    for slot in 0..n_ataris {
+        let main_image = bevy_atari_antic::create_main_image(&mut images);
+        let antic_data = AnticData::new(&render_device, main_image.clone(), config.collisions);
+        let mut atari_bundle = AtariBundle {
+            slot: AtariSlot(slot),
+            antic_data_handle: AnticDataHandle(antic_data_assets.add(antic_data)),
+            texture: ScreenTexture(main_image.clone()),
+            debugger: Debugger {
+                gdb_sender: gdb_channel.0.clone(),
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    };
-    atari_bundle.system.pokey.mute(config.is_multi());
+        };
+        let is_focused = slot == 0 && !config.is_multi();
+        atari_bundle.system.pokey.mute(!is_focused);
 
-    #[cfg(not(target_arch = "wasm32"))]
-    embed_binaries(&mut atari_bundle.system, &mut atari_bundle.cpu);
+        #[cfg(not(target_arch = "wasm32"))]
+        embed_binaries(&mut atari_bundle.system, &mut atari_bundle.cpu);
 
-    atari_bundle
-        .system
-        .reset(&mut atari_bundle.cpu.cpu, true, true);
-    // atari_bundle.debugger.breakpoints.push(BreakPoint::IndirectPC(0x2e0));
+        atari_bundle
+            .system
+            .reset(&mut atari_bundle.cpu.cpu, true, true);
+        // atari_bundle.debugger.breakpoints.push(BreakPoint::IndirectPC(0x2e0));
 
-    let mut entity_commands = commands.spawn(atari_bundle);
-    if !config.is_multi() {
-        entity_commands.insert(Focused);
+        let mut entity_commands = commands.spawn(atari_bundle);
+        if is_focused {
+            entity_commands.insert(Focused);
+        }
+
+        if !config.cube {
+            let scale = windows.iter().next().map_or(Vec3::ONE, |window| {
+                compute_atari_screen_scale(window.width(), window.height())
+            });
+            commands.spawn((
+                FullScreen,
+                Sprite::from_image(main_image),
+                Transform::from_scale(scale),
+            ));
+            commands.spawn((Camera2d, Msaa::Off));
+        }
     }
-
-    let scale = windows.iter().next().map_or(Vec3::ONE, |window| {
-        compute_atari_screen_scale(window.width(), window.height())
-    });
-    commands.spawn((
-        FullScreen,
-        Sprite::from_image(main_image),
-        Transform::from_scale(scale),
-    ));
-    commands.spawn((Camera2d, Msaa::Off));
 }
 
 pub fn resized_events(
@@ -648,6 +655,9 @@ fn create_app(plugins: impl FnOnce(&EmulatorConfig) -> PluginGroupBuilder) -> Ap
     app.add_plugins(EguiPlugin::default())
         .add_systems(EguiPrimaryContextPass, ui::show_ui);
 
+    if config.cube {
+        app.add_plugins(cube::CubePlugin);
+    }
     if config.is_multi() {
         app.add_systems(Startup, focus::setup)
             .add_systems(Update, focus::update);

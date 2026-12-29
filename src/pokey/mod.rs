@@ -66,10 +66,15 @@ pub struct PokeyRegWrite {
     timestamp: u64,
 }
 
+/// AUDF1-4, AUDC1-4, AUDCTL and console speaker
+const N_REGS: usize = 10;
+
 #[derive(Default)]
 pub struct PokeyRegQueue {
     pub stereo: bool,
     queue: [Vec<PokeyRegWrite>; 2],
+    /// the last written values
+    regs: [[u8; N_REGS]; 2],
     pub total_cycles: u64,
 }
 
@@ -80,16 +85,38 @@ impl PokeyRegQueue {
         } else {
             ((index >> 4) & 1) as usize
         };
+        let index = index & 0xf;
+        if let Some(reg) = self.regs[pokey_index].get_mut(index as usize) {
+            *reg = value;
+        }
         self.queue[pokey_index].push(PokeyRegWrite {
-            index: index & 0xf,
+            index,
             value,
             timestamp: self.total_cycles,
         })
+    }
+
+    fn clear(&mut self) {
+        self.queue.iter_mut().for_each(Vec::clear);
+    }
+
+    /// Replaces queued writes with the current state of all registers
+    fn sync(&mut self) {
+        for (queue, regs) in self.queue.iter_mut().zip(&self.regs) {
+            queue.clear();
+            queue.extend(regs.iter().enumerate().map(|(index, value)| PokeyRegWrite {
+                index: index as u8,
+                value: *value,
+                timestamp: self.total_cycles,
+            }));
+        }
     }
 }
 pub struct Pokey {
     audio_context: audio::Context,
     muted: bool,
+    /// some register writes were not sent to audio context
+    needs_sync: bool,
     kbcode: u8,
     skstat: u8,
     irqst: u8,
@@ -105,6 +132,7 @@ impl Default for Pokey {
 
         Self {
             muted: false,
+            needs_sync: false,
             rng,
             kbcode: 0xff,
             skstat: 0xff,
@@ -139,17 +167,15 @@ impl Pokey {
 
     pub fn send_regs(&mut self) {
         if self.muted || !self.audio_context.is_running() {
-            // skipping writes this way may lead to bad pokey state
-            // for example some channels may still generate sound
-            // or we may have wrong audctl value
-
-            // TODO - reset POKEY (or at least mute all channels) on resume?
-
-            // but typically all pokey registers are frequenty updated
-            // so let's ignore it for a while
+            self.pokey_reg_queue.borrow_mut().clear();
+            self.needs_sync = true;
             return;
         }
         let mut reg_queue = self.pokey_reg_queue.borrow_mut();
+        if self.needs_sync {
+            reg_queue.sync();
+            self.needs_sync = false;
+        }
 
         let audio_context_time = self.audio_context.current_time();
 
@@ -168,8 +194,7 @@ impl Pokey {
         };
 
         self.audio_context.send_regs(reg_queues, self.delta_t);
-        reg_queue.queue[0].clear();
-        reg_queue.queue[1].clear();
+        reg_queue.clear();
     }
 
     pub fn scanline_tick(&mut self, _scanline: usize) {}
@@ -367,5 +392,27 @@ impl Pokey {
         };
         // info!("kbcode: {:?}, is_pressed: {:?}", self.kbcode, is_pressed);
         is_pressed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_replaces_queue_with_current_state() {
+        let mut queue = PokeyRegQueue::default();
+        queue.write(1, 0xa0);
+        queue.write(1, 0xaf);
+        queue.clear();
+        queue.write(0, 0x10);
+        queue.total_cycles = 123;
+        queue.sync();
+        let writes = queue.queue[0]
+            .iter()
+            .map(|w| (w.index, w.value, w.timestamp))
+            .collect::<Vec<_>>();
+        assert_eq!(writes.len(), N_REGS);
+        assert_eq!(writes[..3], [(0, 0x10, 123), (1, 0xaf, 123), (2, 0, 123)]);
     }
 }

@@ -47,6 +47,7 @@ features = [
   "bevy_gilrs",
   "bevy_image",
   "bevy_log",
+  "bevy_pbr",
   "bevy_render",
   "bevy_sprite",
   "bevy_sprite_render",
@@ -94,6 +95,12 @@ rpath = false
 # [profile.release.package."*"]
 # codegen-units = 1
 # opt-level = 3
+
+# emulation is the hot part, everything else is optimized for size
+[profile.release.package]
+bevy_atari = { opt-level = 3 }
+bevy_atari_antic = { opt-level = 3 }
+emulator_6502 = { opt-level = 3 }
 
 [profile.release]
 codegen-units = 1
