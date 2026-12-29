@@ -8,6 +8,7 @@ CARGO_MANIFEST_DIR = "${CARGO_MAKE_WORKING_DIRECTORY}"
 
 [env.release]
 CARGO_RELEASE_ARGS = "--release"
+WASM_BINDGEN_ARGS = "--remove-name-section"
 
 [tasks.show-env]
 command = "env"
@@ -36,7 +37,7 @@ command = "cargo"
 dependencies = ["add-wasm32-target"]
 
 [tasks.wasm-bindgen]
-args = ["--out-dir", "web/wasm", "--out-name", "wasm", "--target", "web", "--no-typescript", "${CARGO_WASM_PATH}"]
+args = ["--out-dir", "web/wasm", "--out-name", "wasm", "--target", "web", "--no-typescript", "@@split(WASM_BINDGEN_ARGS, )", "${CARGO_WASM_PATH}"]
 command = "bin/wasm-bindgen"
 dependencies = ["wasm-bindgen-cli"]
 

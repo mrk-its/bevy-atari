@@ -24,7 +24,7 @@ jobs:
       - run: |
           git config user.name github-actions
           git config user.email github-actions@github.com
-      - run: cargo make build-webgpu -p release
+      - run: cargo make -p release build-webgpu
       - name: prepare build dir
         run: |
           rm -fr build_dir
