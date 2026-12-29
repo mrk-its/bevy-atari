@@ -23,6 +23,7 @@ jobs:
           git config user.name github-actions
           git config user.email github-actions@github.com
       - run: cargo make -p release build-webgpu
+      - run: cargo make standalone-cube cubes=27 assets/cube27/altirra_os.rom assets/cube27/demos/*.xex
       - name: prepare build dir
         run: |
           rm -fr build_dir
@@ -34,6 +35,9 @@ jobs:
           cp -v web/pokey/pokey.js build_dir/pokey
           cp -v -a web/js build_dir
           cp -v -a web/css build_dir
+
+          mkdir -p build_dir/cube
+          cp -v target/standalone/cube_27.html build_dir/cube/index.html
 
       - name: deploy script
         run: scripts/deploy_${GITHUB_REF_NAME}.sh

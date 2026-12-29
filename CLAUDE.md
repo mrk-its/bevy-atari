@@ -66,3 +66,6 @@ A change in a submodule needs a commit there and then a commit of the updated po
 
 Do not commit programs and disk images (`demos/`, `*.xex`, `*.atr`): they are copyrighted. The same goes for generated
 standalone files, they contain the OS ROM.
+
+The only exception is `assets/cube27/`: CI packs these programs with the Altirra OS ROM into a page with 27 cubes, served
+in `/cube/` (`master`) and `/test/cube/` (`dev`).

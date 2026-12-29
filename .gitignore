@@ -4,4 +4,5 @@ crates/*/target
 /.idea
 /.vscode
 target
-assets
+/assets/*
+!/assets/cube27/
