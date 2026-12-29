@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>@TITLE@</title>
+  <style>
+    body { margin: 0; background: #222; color: #ccc; font-family: sans-serif; }
+    main { width: 768px; margin: 1em auto; position: relative; }
+    canvas { display: block; width: 768px; height: 480px; background: black; outline: none; }
+    a { color: #ccc; }
+    #sound-hint { position: absolute; top: 8px; right: 8px; padding: 4px 8px; background: #000a; pointer-events: none; }
+    #error { color: #f88; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="bevy-canvas" tabindex="0" data-raw-handle="1" width="768" height="480"></canvas>
+    <div id="sound-hint" hidden>click to enable sound</div>
+    <p><a id="fullscreen" href="#">fullscreen</a></p>
+    <div id="error"></div>
+  </main>
+
+  <!-- everything is embedded here, because pages opened from disk cannot load other files -->
+  <script type="text/plain" id="wasm">@WASM@</script>
+  <script type="application/json" id="files">@FILES@</script>
+  <script>@WASM_JS@</script>
+  <script>
+    // audio worklets can be loaded from data: urls only (blob: ones do not work with file://)
+    const POKEY_URL = "data:text/javascript;base64,@POKEY@";
+    const $ = id => document.getElementById(id);
+    const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+
+    // functions called by the emulator, there is no persistent storage here
+    let pokey_node;
+    window.pokey_post_message = msg => pokey_node && pokey_node.port.postMessage(msg);
+    window.ls = async () => [];
+    window.readFile = async path => { throw new Error(`${path} not found`) };
+    window.writeFile = async path => console.warn(`${path} not saved, storage is not available`);
+
+    async function init_audio() {
+      const context = window.audio_context = new AudioContext({ sampleRate: 48000, latencyHint: "playback" });
+      const update_hint = () => $("sound-hint").hidden = context.state == "running";
+      context.onstatechange = update_hint;
+      update_hint();
+      // browsers do not allow to start sound without user interaction
+      for (const event of ["pointerdown", "keydown"])
+        document.addEventListener(event, () => context.resume(), true);
+      document.addEventListener("visibilitychange", () => document.hidden ? context.suspend() : context.resume());
+      await context.audioWorklet.addModule(POKEY_URL);
+      pokey_node = new AudioWorkletNode(context, "POKEY", { outputChannelCount: [2] });
+      pokey_node.connect(context.destination);
+    }
+
+    async function run() {
+      await init_audio().catch(e => console.error("WebAudio:", e));
+
+      const gzipped = new Blob([decode($("wasm").textContent)]).stream();
+      const wasm = await new Response(gzipped.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      try {
+        await wasm_bindgen({ module_or_path: wasm });
+      } catch (e) {
+        // winit leaves main() this way
+        if (!e.toString().match("This isn't actually an error")) throw e;
+      }
+
+      wasm_bindgen.set_state("idle");
+      for (const { key, name, data } of JSON.parse($("files").textContent))
+        wasm_bindgen.set_binary_data(key, name, decode(data));
+      wasm_bindgen.reset(true);
+      wasm_bindgen.set_state("running");
+      $("bevy-canvas").focus();
+    }
+
+    $("fullscreen").onclick = async e => {
+      e.preventDefault();
+      await $("bevy-canvas").requestFullscreen();
+      wasm_bindgen.set_resolution(window.innerWidth, window.innerHeight);
+      $("bevy-canvas").focus();
+    };
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement) wasm_bindgen.set_resolution(768, 480);
+    });
+
+    run().catch(e => {
+      console.error(e);
+      $("error").textContent = `Cannot start the emulator: ${e}`;
+    });
+  </script>
+</body>
+</html>

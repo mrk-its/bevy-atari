@@ -50,6 +50,14 @@ This builds the WebGPU version. For browsers without WebGPU there is a WebGL2 on
 cargo make serve-webgl2
 ```
 
+### Standalone html file
+```
+cargo make standalone laser_demo.xex
+```
+creates `target/standalone/laser_demo.html`: a single file with the emulator (WebGL2 version), OS ROM and the given
+program. It does not need a web server or network, just open it in the browser. Any `.xex`, `.atr`, `.car` and `.rom`
+files can be given, changes made to disk images are not saved. Python 3 is required.
+
 ### Native build
 ```
 EMBED_BINARIES='osrom=os.rom' cargo run --release --target x86_64-unknown-linux-gnu

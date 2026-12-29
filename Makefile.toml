@@ -50,6 +50,23 @@ run_task = {name = ["cargo-build-webgpu", "wasm-bindgen", "wasm-sha1"]}
 [tasks.build-webgl2]
 run_task = {name = ["cargo-build-webgl2", "wasm-bindgen", "wasm-sha1"]}
 
+# Single html file, which can be opened directly from disk: cargo make standalone [file.xex|.atr|.car|.rom ...]
+# It is always a release WebGL2 build
+[tasks.standalone]
+command = "python3"
+args = ["scripts/standalone.py", "${CARGO_TARGET_DIR}/standalone/wasm", "${CARGO_TARGET_DIR}/standalone", "${@}"]
+dependencies = ["standalone-wasm"]
+
+[tasks.standalone-cargo-build]
+args = ["build", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "egui,webgl2", "--release"]
+command = "cargo"
+dependencies = ["add-wasm32-target"]
+
+[tasks.standalone-wasm]
+args = ["--out-dir", "${CARGO_TARGET_DIR}/standalone/wasm", "--out-name", "standalone", "--target", "no-modules", "--no-typescript", "--remove-name-section", "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/release/${CARGO_MAKE_CRATE_NAME}.wasm"]
+command = "bin/wasm-bindgen"
+dependencies = ["standalone-cargo-build", "wasm-bindgen-cli"]
+
 [tasks.build-native]
 args = ["build", "--release", "--no-default-features"]
 command = "cargo"
