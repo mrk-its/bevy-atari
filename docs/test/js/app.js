@@ -136,7 +136,7 @@ function set_binary(key, url, path, data, slot) {
       return
     }
   }
-  set_binary_data(key, filename, data)
+  set_binary_data(key, filename, data, slot)
   return key;
 }
 
@@ -248,7 +248,8 @@ async function reload_from_fragment() {
   let todo = [];
   for (let [key, url, slot] of parse_fragment()) {
     if(!key || BINARY_KEYS.indexOf(key) >= 0) {
-      todo.push(fetch_binary_data(key, url, parseInt(slot)));
+      // without a slot number it is loaded to all emulators
+      todo.push(fetch_binary_data(key, url, slot ? parseInt(slot) : undefined));
     } else if(key == "keystrokes") {
       keystrokes(decodeURIComponent(url))
     }
