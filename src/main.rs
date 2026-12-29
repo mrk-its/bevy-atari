@@ -173,6 +173,13 @@ impl Debugger {
 #[derive(Component, Default)]
 pub struct CPU {
     cpu: MOS6502,
+    /// locked up by KIL opcode, only reset helps
+    jammed: bool,
+}
+
+/// KIL opcodes lock up the real CPU, emulator_6502 panics on them
+fn is_kil(opcode: u8) -> bool {
+    opcode & 0x1f == 0x12 || opcode & 0x9f == 0x02
 }
 
 #[derive(Component, Default)]
@@ -282,7 +289,11 @@ fn atari_system(
 ) {
     for (focused, mut atari_system, mut cpu, mut debugger, antic_data_handle) in query.iter_mut() {
         atari_system.configure(&config);
-        let mut cpu = &mut cpu.cpu;
+        let CPU {
+            cpu: ref mut cpu_core,
+            ref mut jammed,
+        } = *cpu;
+        let mut cpu = cpu_core;
         // into_inner marks asset as modified, it is not uploaded to GPU otherwise
         let antic_data = antic_data_assets
             .get_mut(&antic_data_handle.0)
@@ -313,8 +324,21 @@ fn atari_system(
                 break;
             }
 
-            cpu.cycle(&mut *atari_system);
-            hooks::hook(&mut cpu, &mut atari_system);
+            if cpu.get_remaining_cycles() == 0 {
+                let pc = cpu.get_program_counter();
+                let is_jammed = is_kil(atari_system.read(pc));
+                if is_jammed && !*jammed {
+                    warn!("CPU locked up by KIL opcode at {:04x}", pc);
+                }
+                *jammed = is_jammed;
+            } else {
+                // reset sequence takes a few cycles
+                *jammed = false;
+            }
+            if !*jammed {
+                cpu.cycle(&mut *atari_system);
+                hooks::hook(&mut cpu, &mut atari_system);
+            }
 
             let finished_instr = cpu.get_remaining_cycles() == 0;
             if finished_instr {
@@ -809,5 +833,35 @@ mod tests {
         update(&mut app, 10);
         assert_eq!(blinking_items(&mut app), [1]);
         screenshot(&mut app, "select");
+
+        // KIL opcode stops the CPU until reset, the rest is still running
+        for cmd in ["write 600 02", "pc 600"] {
+            messages::send_message(messages::Message::Command {
+                cmd: cmd.to_string(),
+            });
+        }
+        update(&mut app, 10);
+        let cpu_state = |app: &mut App| {
+            let world = app.world_mut();
+            let cpu = world.query::<&CPU>().single(world).unwrap();
+            (cpu.jammed, cpu.cpu.get_program_counter())
+        };
+        assert_eq!(cpu_state(&mut app), (true, 0x600));
+        messages::send_message(messages::Message::Reset {
+            cold: true,
+            disable_basic: Some(true),
+        });
+        update(&mut app, 400);
+        assert!(!cpu_state(&mut app).0);
+        assert_eq!(blinking_items(&mut app), [0]);
+    }
+
+    #[test]
+    fn kil_opcodes() {
+        let opcodes = (0..=255).filter(|opcode| is_kil(*opcode));
+        assert_eq!(
+            opcodes.collect::<Vec<_>>(),
+            [0x02, 0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x92, 0xb2, 0xd2, 0xf2]
+        );
     }
 }
