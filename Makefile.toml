@@ -57,7 +57,7 @@ command = "python3"
 args = ["scripts/standalone.py", "${CARGO_TARGET_DIR}/standalone/wasm", "${CARGO_TARGET_DIR}/standalone", "${@}"]
 dependencies = ["standalone-wasm"]
 
-# Up to six programs running in parallel on sides of a cube: cargo make standalone-cube [files ...]
+# Up to six programs running in parallel on sides of a cube: cargo make standalone-cube [cubes=27] [files ...]
 [tasks.standalone-cube]
 command = "python3"
 args = ["scripts/standalone.py", "--cube", "${CARGO_TARGET_DIR}/standalone/wasm", "${CARGO_TARGET_DIR}/standalone", "${@}"]

@@ -63,8 +63,9 @@ files can be given, changes made to disk images are not saved. Python 3 is requi
 cargo make standalone-cube first.xex second.xex ...
 ```
 creates `target/standalone/cube.html` with up to six programs running in parallel on sides of a rotating cube (they are
-repeated if there are less than six of them). Drag the cube to rotate it by hand, the front side has sound and keyboard.
-The normal web page can do the same: `#cube=true&&xex@0=<url>&&xex@1=<url>...`
+repeated if there are less than six of them). Drag the cube to rotate it by hand, click a side to give sound and keyboard to its program.
+Add `cubes=27` to display more cubes with the same programs (3 x 3 x 3 here).
+The normal web page can do the same: `#cubes=1&&xex@0=<url>&&xex@1=<url>...`
 
 ### Native build
 ```

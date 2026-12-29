@@ -28,6 +28,10 @@ pub struct EmulatorConfig {
     /// run six emulators displayed on sides of a cube, it is checked on start only
     #[serde(default)]
     pub cube: bool,
+
+    /// number of cubes, all of them display the same six emulators
+    #[serde(default)]
+    pub cubes: usize,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -55,6 +59,9 @@ pub struct LocalEmulatorConfig {
 
     #[serde(default)]
     pub cube: Option<bool>,
+
+    #[serde(default)]
+    pub cubes: Option<usize>,
 }
 
 fn default_scale() -> f32 {
@@ -67,6 +74,11 @@ fn default_true() -> bool {
 impl EmulatorConfig {
     pub fn is_multi(&self) -> bool {
         false
+    }
+
+    /// 0 - normal, flat screen
+    pub fn n_cubes(&self) -> usize {
+        self.cubes.max(self.cube as usize).min(10_000)
     }
 }
 

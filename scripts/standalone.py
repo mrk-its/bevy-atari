@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Packs the emulator, ROMs and programs into a single html file, which can be opened without a web server.
 
-usage: standalone.py [--cube] <dir with wasm-bindgen output> <output dir> [file.xex|.atr|.car|.rom ...]
+usage: standalone.py [--cube] <dir with wasm-bindgen output> <output dir> [cubes=<n>] [file.xex|.atr|.car|.rom ...]
 
 --cube: run six emulators on sides of a cube, programs are repeated if there are less than six of them
+cubes=<n>: number of cubes, all of them display the same emulators
 """
 
 import base64
@@ -43,6 +44,13 @@ def main():
     cube = "--cube" in args
     if cube:
         args.remove("--cube")
+    n_cubes = 1
+    for arg in [arg for arg in args if arg.startswith("cubes=")]:
+        args.remove(arg)
+        n_cubes = arg.removeprefix("cubes=")
+        if not cube or not n_cubes.isdecimal() or not 1 <= int(n_cubes) <= 10000:
+            sys.exit(f"{arg}: expected 1-10000 cubes, with --cube only")
+        n_cubes = int(n_cubes)
     wasm_dir, out_dir = map(Path, args[:2])
 
     roms, programs = [], []
@@ -69,13 +77,15 @@ def main():
     title = Path(programs[0]["name"]).stem if programs else "atari"
     if cube:
         title = "cube" if len(programs) > 1 else f"{title}_cube"
+        if n_cubes > 1:
+            title = f"{title}_{n_cubes}"
     values = {
         "TITLE": html.escape(title),
         "WASM": b64(gzip.compress((wasm_dir / "standalone_bg.wasm").read_bytes(), mtime=0)),
         # "</script>" inside of a js string would end the script element
         "WASM_JS": (wasm_dir / "standalone.js").read_text().replace("</script", "<\\/script"),
         "POKEY": b64((ROOT / "web/pokey/pokey.js").read_bytes()),
-        "CONFIG": "cube=true" if cube else "",
+        "CONFIG": f"cubes={n_cubes}" if cube else "",
         "FILES": json.dumps(files).replace("<", "\\u003c"),
     }
     template = (ROOT / "scripts/standalone.html").read_text()

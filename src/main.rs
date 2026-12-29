@@ -512,7 +512,8 @@ fn setup(
     gdb_channel: Res<gdb::GdbChannel>,
     config: Res<EmulatorConfig>,
 ) {
-    let n_ataris = if config.cube { cube::N_SIDES } else { 1 };
+    let is_cube = config.n_cubes() > 0;
+    let n_ataris = if is_cube { cube::N_SIDES } else { 1 };
     for slot in 0..n_ataris {
         let main_image = bevy_atari_antic::create_main_image(&mut images);
         let antic_data = AnticData::new(&render_device, main_image.clone(), config.collisions);
@@ -542,7 +543,7 @@ fn setup(
             entity_commands.insert(Focused);
         }
 
-        if !config.cube {
+        if !is_cube {
             let scale = windows.iter().next().map_or(Vec3::ONE, |window| {
                 compute_atari_screen_scale(window.width(), window.height())
             });
@@ -655,7 +656,7 @@ fn create_app(plugins: impl FnOnce(&EmulatorConfig) -> PluginGroupBuilder) -> Ap
     app.add_plugins(EguiPlugin::default())
         .add_systems(EguiPrimaryContextPass, ui::show_ui);
 
-    if config.cube {
+    if config.n_cubes() > 0 {
         app.add_plugins(cube::CubePlugin);
     }
     if config.is_multi() {
