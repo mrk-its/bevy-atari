@@ -20,10 +20,30 @@ cargo make standalone-cube [cubes=27] [os.rom] a.xex b.xex ...    # up to six pr
 ```
 
 - Tests render on a GPU (or a software Vulkan / GL driver). `DUMP_DIR=<path>` makes the boot test store screenshots there.
-- When only the programs or ROMs change, there is no need to rebuild wasm, run `scripts/standalone.py` directly (its
-  docstring describes the arguments).
+- `cargo make` tasks need `rustup` (they call it to add the wasm32 target, so Arch's `rust` package is not enough) and
+  `cargo-make`: `sudo pacman -S rustup cargo-make && rustup default stable`. `wasm-bindgen` is installed to `bin/` by
+  the tasks.
 - `wasm-bindgen` in `Makefile.toml` must be the same version as in `Cargo.lock`.
 - `webgpu` and `webgl2` features are chosen at build time. CI deploys the WebGPU build only.
+
+### cube27
+
+The page with 27 cubes, the same command as in CI. The result is `target/standalone/cube_27.html`:
+
+```sh
+cargo make standalone-cube cubes=27 assets/cube27/os.rom assets/cube27/demos/*.xex
+```
+
+When only the programs or ROMs change, there is no need to rebuild wasm, run just the packer (its docstring describes
+the arguments):
+
+```sh
+python3 scripts/standalone.py --cube target/standalone/wasm target/standalone cubes=27 \
+  assets/cube27/os.rom assets/cube27/demos/*.xex
+```
+
+- `target/standalone/wasm` is created by `cargo make standalone` or `standalone-cube`, it has to exist already.
+- Give the ROM explicitly: without it the packer takes `os.rom` from the root of the repo.
 
 ## Layout
 
@@ -67,5 +87,5 @@ A change in a submodule needs a commit there and then a commit of the updated po
 Do not commit programs and disk images (`demos/`, `*.xex`, `*.atr`): they are copyrighted. The same goes for generated
 standalone files, they contain the OS ROM.
 
-The only exception is `assets/cube27/`: CI packs these programs with the Altirra OS ROM into a page with 27 cubes, served
+The only exception is `assets/cube27/`: CI packs these programs with `os.rom` from there into a page with 27 cubes, served
 in `/cube/` (`master`) and `/test/cube/` (`dev`).
