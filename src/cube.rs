@@ -1,17 +1,24 @@
 //! Six emulators running in parallel, displayed on sides of a rotating cube (`#cube=true`)
 //! or a grid of cubes (`#cubes=27`). All cubes share the same six textures.
+//! A click on a side shows it in a close-up, the next click brings the rotating grid back.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::{
-    core_pipeline::tonemapping::Tonemapping, image::ImageSampler,
-    input::mouse::AccumulatedMouseMotion, math::Affine3A, prelude::*, window::PrimaryWindow,
+    core_pipeline::tonemapping::Tonemapping,
+    image::ImageSampler,
+    input::mouse::AccumulatedMouseMotion,
+    math::{Affine2, Affine3A, StableInterpolate},
+    prelude::*,
+    window::PrimaryWindow,
 };
 
 use crate::{config::EmulatorConfig, focus::Focused, system::AtariSystem, ScreenTexture};
 
 pub const N_SIDES: i32 = 6;
 const SIZE: f32 = 5.0;
+/// width to height ratio of the emulated screen (384x240, pixels are square)
+const SCREEN_ASPECT: f32 = 1.6;
 const CAMERA_DISTANCE: f32 = 12.0;
 /// radians per second, around vertical axis of the cube
 const SPIN_SPEED: f32 = 0.35;
@@ -25,19 +32,58 @@ const RESUME_DELAY: f32 = 3.0;
 const CLICK_DISTANCE: f32 = 5.0;
 /// distance between centers of neighbouring cubes, relative to their size
 const GRID_SPACING: f32 = 1.4;
+/// part of the window height (or width, if it is smaller) taken by a side in the close-up
+const CLOSE_UP_SIZE: f32 = 0.45;
+/// how fast the grid moves to the close-up and back, the distance left drops e times in 1 / CLOSE_UP_SPEED seconds
+const CLOSE_UP_SPEED: f32 = 4.0;
+/// scale of cubes hidden in the close-up, it is not zero to keep their transforms invertible
+const HIDDEN_SCALE: f32 = 0.001;
 
 pub struct CubePlugin;
 
 impl Plugin for CubePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostStartup, setup)
-            .add_systems(Update, (rotate, select));
+        app.init_resource::<CloseUp>()
+            .add_systems(PostStartup, setup)
+            .add_systems(Update, (select, rotate, move_grid).chain());
     }
 }
 
 /// Parent of all cubes, they are rotated together
 #[derive(Component)]
 struct Grid;
+
+/// Transform of the cube within the grid, the actual one is different when the cube is hidden
+#[derive(Component)]
+struct Cube(Transform);
+
+/// The side displayed in front of the camera, if there is any
+#[derive(Resource, Default)]
+struct CloseUp(Option<CloseUpSide>);
+
+struct CloseUpSide {
+    side: Entity,
+    /// placement of the side within the grid
+    transform: Transform,
+}
+
+impl CloseUpSide {
+    /// Transform of the grid, which puts the side upright in the center of the screen
+    fn grid_transform(&self, projection: &PerspectiveProjection) -> Transform {
+        let visible_size = 2.0 * (projection.fov / 2.0).tan() * projection.aspect_ratio.min(1.0);
+        let distance = SIZE * self.transform.scale.x / (CLOSE_UP_SIZE * visible_size);
+        let rotation = self.transform.rotation.inverse();
+        let center = Vec3::Z * (CAMERA_DISTANCE - distance);
+        Transform::from_rotation(rotation)
+            .with_translation(center - rotation * self.transform.translation)
+    }
+
+    /// Cubes from layers in front of the side would cover it
+    fn is_covered_by(&self, cube: &Transform) -> bool {
+        let normal = self.transform.rotation * Vec3::Z;
+        (cube.translation - self.transform.translation).dot(normal) > 0.0
+    }
+}
 
 /// Side of the cube displaying screen of the given emulator
 #[derive(Component)]
@@ -51,6 +97,16 @@ fn side_transform(n: usize) -> Transform {
         _ => Quat::from_rotation_x(FRAC_PI_2),
     };
     Transform::from_rotation(rotation).with_translation(rotation * Vec3::Z * SIZE / 2.0)
+}
+
+/// Fits the screen to the width of a square side and centers it vertically. Coordinates above and below the screen
+/// are clamped by the sampler, so its first and last line (usually the border color) fill the rest of the side.
+fn letterbox() -> Affine2 {
+    Affine2::from_scale_angle_translation(
+        Vec2::new(1.0, SCREEN_ASPECT),
+        0.0,
+        Vec2::new(0.0, (1.0 - SCREEN_ASPECT) / 2.0),
+    )
 }
 
 /// Six orientations of a cube, in every direction each of them displays a different side
@@ -95,6 +151,7 @@ fn setup(
             }
             let material = materials.add(StandardMaterial {
                 base_color_texture: Some(texture.0.clone()),
+                uv_transform: letterbox(),
                 unlit: true,
                 ..default()
             });
@@ -107,7 +164,12 @@ fn setup(
         .id();
     for transform in grid(config.n_cubes()) {
         let cube = commands
-            .spawn((ChildOf(parent), transform, Visibility::default()))
+            .spawn((
+                Cube(transform),
+                ChildOf(parent),
+                transform,
+                Visibility::default(),
+            ))
             .id();
         for (n, (atari, material)) in sides.iter().enumerate() {
             commands.spawn((
@@ -133,8 +195,13 @@ fn rotate(
     time: Res<Time>,
     buttons: Res<ButtonInput<MouseButton>>,
     mouse: Res<AccumulatedMouseMotion>,
+    close_up: Res<CloseUp>,
     mut pause: Local<f32>,
 ) {
+    if close_up.0.is_some() {
+        *pause = 0.0;
+        return;
+    }
     let rotation = if buttons.pressed(MouseButton::Left) {
         if mouse.delta != Vec2::ZERO {
             *pause = RESUME_DELAY;
@@ -152,6 +219,49 @@ fn rotate(
     grid.rotation = rotation.normalize();
 }
 
+/// Smoothly moves the grid to the close-up of the selected side or back to the center of the screen
+fn move_grid(
+    mut grid: Single<&mut Transform, With<Grid>>,
+    mut cubes: Query<(&Cube, &mut Transform, &mut Visibility), Without<Grid>>,
+    projection: Single<&Projection, With<Camera3d>>,
+    close_up: Res<CloseUp>,
+    time: Res<Time>,
+) {
+    let Projection::Perspective(projection) = *projection else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let mut translation = Vec3::ZERO;
+    if let Some(side) = &close_up.0 {
+        let target = side.grid_transform(projection);
+        translation = target.translation;
+        grid.rotation
+            .smooth_nudge(&target.rotation, CLOSE_UP_SPEED, dt);
+        grid.rotation = grid.rotation.normalize();
+    }
+    grid.translation
+        .smooth_nudge(&translation, CLOSE_UP_SPEED, dt);
+
+    for (Cube(cube), mut transform, mut visibility) in cubes.iter_mut() {
+        let is_hidden = matches!(&close_up.0, Some(side) if side.is_covered_by(cube));
+        let scale = cube.scale * if is_hidden { HIDDEN_SCALE } else { 1.0 };
+        if transform.scale != scale {
+            // twice as fast as the grid, to get out of its way
+            transform
+                .scale
+                .smooth_nudge(&scale, 2.0 * CLOSE_UP_SPEED, dt);
+            if transform.scale.abs_diff_eq(scale, cube.scale.x * 1e-4) {
+                transform.scale = scale;
+            }
+        }
+        visibility.set_if_neq(if is_hidden && transform.scale == scale {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+}
+
 /// Distance to the point of the side hit by the ray
 fn hit_distance(side: &Affine3A, ray: Ray3d) -> Option<f32> {
     let to_side = side.inverse();
@@ -165,7 +275,8 @@ fn hit_distance(side: &Affine3A, ray: Ray3d) -> Option<f32> {
     (point.x.abs() <= SIZE / 2.0 && point.y.abs() <= SIZE / 2.0).then_some(distance)
 }
 
-/// Clicked emulator gets access to the keyboard and speakers
+/// Clicked emulator gets access to the keyboard and speakers and is displayed in the close-up.
+/// A click on the side being already there or outside of cubes ends the close-up.
 fn select(
     mut commands: Commands,
     window: Single<&Window, With<PrimaryWindow>>,
@@ -173,7 +284,9 @@ fn select(
     buttons: Res<ButtonInput<MouseButton>>,
     #[cfg(feature = "egui")] egui_input: Res<bevy_egui::input::EguiWantsInput>,
     mut pressed_at: Local<Option<Vec2>>,
-    sides: Query<(&Side, &GlobalTransform)>,
+    sides: Query<(Entity, &Side, &Transform, &GlobalTransform, &ChildOf)>,
+    cubes: Query<&Cube>,
+    mut close_up: ResMut<CloseUp>,
     mut ataris: Query<(Entity, &mut AtariSystem)>,
 ) {
     let cursor = window.cursor_position();
@@ -199,11 +312,28 @@ fn select(
     };
     let hit = sides
         .iter()
-        .filter_map(|(side, transform)| Some((side, hit_distance(&transform.affine(), ray)?)))
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    let Some((Side(selected), _)) = hit else {
+        .filter_map(|(entity, side, transform, global_transform, parent)| {
+            let Cube(cube) = cubes.get(parent.parent()).ok()?;
+            if matches!(&close_up.0, Some(side) if side.is_covered_by(cube)) {
+                return None;
+            }
+            let distance = hit_distance(&global_transform.affine(), ray)?;
+            let close_up_side = CloseUpSide {
+                side: entity,
+                transform: *cube * *transform,
+            };
+            Some((side, close_up_side, distance))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    let Some((Side(selected), side, _)) = hit else {
+        close_up.0 = None;
         return;
     };
+    if matches!(&close_up.0, Some(current) if current.side == side.side) {
+        close_up.0 = None;
+        return;
+    }
+    close_up.0 = Some(side);
     for (entity, mut atari_system) in ataris.iter_mut() {
         let is_selected = entity == *selected;
         atari_system.pokey.mute(!is_selected);
@@ -228,6 +358,16 @@ mod tests {
         assert!(normals.iter().all(|n| n.abs().element_sum() == 1));
     }
 
+    #[test]
+    fn screen_is_letterboxed() {
+        let uv = |x, y| letterbox().transform_point2(Vec2::new(x, y));
+        assert!(uv(0.5, 0.5).abs_diff_eq(Vec2::splat(0.5), 1e-6));
+        // the picture takes full width and 1 / 1.6 of height
+        let bar = (1.0 - 1.0 / SCREEN_ASPECT) / 2.0;
+        assert!(uv(0.0, bar).abs_diff_eq(Vec2::ZERO, 1e-6));
+        assert!(uv(1.0, 1.0 - bar).abs_diff_eq(Vec2::ONE, 1e-6));
+    }
+
     fn front_side(grid_transform: &Transform, n_cubes: usize) -> Option<usize> {
         grid(n_cubes)
             .flat_map(|cube| (0..N_SIDES as usize).map(move |n| (n, cube * side_transform(n))))
@@ -248,6 +388,7 @@ mod tests {
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step))
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<CloseUp>()
             .add_systems(Update, rotate);
         let entity = app.world_mut().spawn((Grid, Transform::default())).id();
         assert_eq!(front_side(&Transform::default(), 1), Some(0));
@@ -276,6 +417,83 @@ mod tests {
         }
         assert_eq!(programs.len(), 6);
         assert!(programs.values().all(|programs| programs.len() == 6));
+    }
+
+    fn all_sides(n_cubes: usize) -> impl Iterator<Item = CloseUpSide> {
+        grid(n_cubes).flat_map(|cube| {
+            (0..N_SIDES as usize).map(move |n| CloseUpSide {
+                side: Entity::PLACEHOLDER,
+                transform: cube * side_transform(n),
+            })
+        })
+    }
+
+    #[test]
+    fn close_up_side_is_upright_and_not_covered() {
+        let projection = PerspectiveProjection::default();
+        let ray = Ray3d::new(Vec3::Z * CAMERA_DISTANCE, Dir3::NEG_Z);
+        for n_cubes in [1, 27] {
+            for side in all_sides(n_cubes) {
+                let grid_transform = side.grid_transform(&projection);
+                let displayed = grid_transform * side.transform;
+                assert!(displayed.rotation.angle_between(Quat::IDENTITY) < 1e-2);
+                assert!(displayed.translation.truncate().length() < 1e-4);
+
+                let nearest = grid(n_cubes)
+                    .filter(|cube| !side.is_covered_by(cube))
+                    .flat_map(|cube| (0..N_SIDES as usize).map(move |n| cube * side_transform(n)))
+                    .filter_map(|s| hit_distance(&(grid_transform * s).compute_affine(), ray))
+                    .min_by(f32::total_cmp)
+                    .unwrap();
+                assert!((nearest - (CAMERA_DISTANCE - displayed.translation.z)).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn close_up_and_back() {
+        let mut app = App::new();
+        let step = std::time::Duration::from_millis(20);
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step))
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<CloseUp>()
+            .add_systems(Update, (rotate, move_grid).chain());
+        let world = app.world_mut();
+        world.spawn((Camera3d::default(), Projection::default()));
+        let entity = world.spawn((Grid, Transform::default())).id();
+        for cube in grid(27) {
+            world.spawn((Cube(cube), cube, Visibility::default()));
+        }
+        // a side of the cube in the middle, there is one layer in front of it
+        let side = all_sides(27).nth(13 * N_SIDES as usize).unwrap();
+        let target = side.grid_transform(&PerspectiveProjection::default());
+        let n_hidden = |app: &mut App| {
+            let mut query = app.world_mut().query::<(&Cube, &Transform, &Visibility)>();
+            query
+                .iter(app.world())
+                .filter(|(cube, transform, visibility)| {
+                    let is_hidden = **visibility == Visibility::Hidden;
+                    assert_eq!(is_hidden, transform.scale != cube.0.scale);
+                    is_hidden
+                })
+                .count()
+        };
+
+        app.world_mut().resource_mut::<CloseUp>().0 = Some(side);
+        (0..200).for_each(|_| app.update());
+        let transform = *app.world().get::<Transform>(entity).unwrap();
+        assert!(transform.translation.distance(target.translation) < 1e-2);
+        assert!(transform.rotation.angle_between(target.rotation) < 1e-2);
+        assert_eq!(n_hidden(&mut app), 9);
+
+        app.world_mut().resource_mut::<CloseUp>().0 = None;
+        (0..200).for_each(|_| app.update());
+        let transform = *app.world().get::<Transform>(entity).unwrap();
+        assert!(transform.translation.length() < 1e-2);
+        assert!(transform.rotation.angle_between(target.rotation) > 0.5);
+        assert_eq!(n_hidden(&mut app), 0);
     }
 
     #[test]
