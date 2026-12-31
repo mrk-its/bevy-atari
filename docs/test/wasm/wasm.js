@@ -2698,7 +2698,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('wasm_bg.wasm?sha1=a2a8abfc5c1028533f5cae0dcefedbb21423b418', import.meta.url);
+        module_or_path = new URL('wasm_bg.wasm?sha1=e5c22feb42a51acb45124750357fb90a0ce963a5', import.meta.url);
     }
     const imports = __wbg_get_imports();
 
