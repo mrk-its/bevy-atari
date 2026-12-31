@@ -62,6 +62,8 @@
       const wasm = await new Response(gzipped.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
       // default configuration of the emulator, options from the url fragment have precedence
       window.emulator_config = "@CONFIG@";
+      // make them visible and easy to change, replace() does not add an entry to the history
+      if (window.emulator_config && location.hash.length <= 1) location.replace(`#${window.emulator_config}`);
       try {
         await wasm_bindgen({ module_or_path: wasm });
       } catch (e) {

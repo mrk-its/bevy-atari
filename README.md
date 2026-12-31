@@ -66,7 +66,7 @@ creates `target/standalone/cube.html` with up to six programs running in paralle
 repeated if there are less than six of them). Drag the cube to rotate it by hand, click a side to give sound and keyboard to its program
 and to see it in a close-up. Click it again (or click the background) to go back to the rotating cube, click other side to move to it.
 Add `cubes=27` to display more cubes with the same programs (3 x 3 x 3 here),
-`#cubes=8` appended to the url of the page changes their number, also when the emulators are already running.
+their number may be changed in the url of the page (`#cubes=8`), also when the emulators are already running.
 The normal web page can do the same: `#cubes=1&&xex@0=<url>&&xex@1=<url>...`
 
 ### Timed key presses
