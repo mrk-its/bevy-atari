@@ -4,6 +4,10 @@ on:
     branches:
       - master
       - dev
+# a new push cancels the older run of the same branch, their deploys would collide
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test-build:
     runs-on: ubuntu-latest
