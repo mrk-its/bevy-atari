@@ -223,6 +223,20 @@ const MODE_DF_STEALED_CYCLES: [(usize, &[usize; 8]); 4] = [
     (13, &[56, 56, 55, 55, 54, 54, 53, 53]),
 ];
 
+/// Memory scan counter is 12 bit wide: it wraps on 4kB boundary, upper bits are set by LMS only
+#[inline(always)]
+fn inc_video_memory(addr: usize, n: usize) -> usize {
+    addr & 0xf000 | (addr + n) & 0xfff
+}
+
+/// A single line may cross 4kB boundary too
+fn copy_video_memory(atari_system: &mut AtariSystem, addr: usize, data: &mut [u8]) {
+    let len = data.len().min(0x1000 - (addr & 0xfff));
+    let (head, tail) = data.split_at_mut(len);
+    atari_system.antic_copy_to_slice(addr as u16, head);
+    atari_system.antic_copy_to_slice((addr & 0xf000) as u16, tail);
+}
+
 impl Antic {
     #[inline]
     pub fn mode(&self) -> u8 {
@@ -542,7 +556,7 @@ impl Antic {
             self.create_mode_line(0, MODE_OPTS::empty())
         } else {
             let mode_line = self.create_mode_line(mode, opts);
-            self.video_memory += mode_line.n_bytes;
+            self.video_memory = inc_video_memory(self.video_memory, mode_line.n_bytes);
             mode_line
         }
     }
@@ -663,7 +677,7 @@ pub fn tick(
 
                 mode_line.video_memory_offset =
                     antic_data.reserve_antic_memory(mode_line.n_bytes, &mut |data| {
-                        atari_system.antic_copy_to_slice(mode_line.data_offset as u16, data)
+                        copy_video_memory(atari_system, mode_line.data_offset, data)
                     });
                 // todo: detect charset memory changes
                 mode_line.charset_memory_offset = antic_data
@@ -704,4 +718,35 @@ pub fn get_pm_data(system: &mut AtariSystem, n: usize) -> u8 {
             + (system.antic.pmbase & 0b11111100) as usize * 256
     };
     system.read(offs as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_memory_wraps_on_4k_boundary() {
+        // mode F, 32 bytes per line, as in credits of the "Ultra" demo
+        let mut antic = Antic {
+            ir: 0x0f,
+            dmactl: DMACTL::NARROW_PLAYFIELD,
+            scan_line: 8,
+            video_memory: 0xcfe0,
+            ..Default::default()
+        };
+        antic.prepare_mode_line();
+        assert_eq!(antic.create_next_mode_line().data_offset, 0xcfe0);
+        assert_eq!(antic.create_next_mode_line().data_offset, 0xc000);
+        assert_eq!(antic.create_next_mode_line().data_offset, 0xc020);
+    }
+
+    #[test]
+    fn line_crossing_4k_boundary() {
+        let mut system = AtariSystem::new();
+        system.copy_from_slice(0x8ffe, &[1, 2, 0xff, 0xff]);
+        system.copy_from_slice(0x8000, &[3, 4]);
+        let mut data = [0; 4];
+        copy_video_memory(&mut system, 0x8ffe, &mut data);
+        assert_eq!(data, [1, 2, 3, 4]);
+    }
 }
