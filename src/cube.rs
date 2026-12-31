@@ -38,12 +38,18 @@ const CLOSE_UP_SIZE: f32 = 0.45;
 const CLOSE_UP_SPEED: f32 = 4.0;
 /// scale of cubes hidden in the close-up, it is not zero to keep their transforms invertible
 const HIDDEN_SCALE: f32 = 0.001;
+/// not black, as many programs have black screen
+const BACKGROUND_COLOR: Color = Color::srgb_u8(0x0e, 0x11, 0x18);
+/// edges separate black sides from each other
+const EDGE_COLOR: Color = Color::srgb_u8(0x4a, 0x55, 0x70);
+const EDGE_WIDTH: f32 = 0.015 * SIZE;
 
 pub struct CubePlugin;
 
 impl Plugin for CubePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CloseUp>()
+        app.insert_resource(ClearColor(BACKGROUND_COLOR))
+            .init_resource::<CloseUp>()
             .add_systems(PostStartup, setup)
             .add_systems(Update, (select, rotate, move_grid).chain());
     }
@@ -134,6 +140,32 @@ fn grid(n_cubes: usize) -> impl Iterator<Item = Transform> {
     })
 }
 
+/// Transforms of bars placed on 12 edges of the cube, every bar is a box stretched along X axis
+fn edges() -> impl Iterator<Item = Transform> {
+    let turns = [
+        Quat::IDENTITY,
+        Quat::from_rotation_z(FRAC_PI_2),
+        Quat::from_rotation_y(FRAC_PI_2),
+    ];
+    turns.into_iter().flat_map(|turn| {
+        [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)].map(|(y, z)| {
+            Transform::from_rotation(turn)
+                .with_translation(turn * Vec3::new(0.0, y, z) * SIZE / 2.0)
+        })
+    })
+}
+
+fn edges_mesh() -> Mesh {
+    let bar = Mesh::from(Cuboid::new(SIZE + EDGE_WIDTH, EDGE_WIDTH, EDGE_WIDTH));
+    edges()
+        .map(|transform| bar.clone().transformed_by(transform))
+        .reduce(|mut mesh, bar| {
+            mesh.merge(&bar).expect("the same kind of meshes");
+            mesh
+        })
+        .unwrap()
+}
+
 fn setup(
     mut commands: Commands,
     ataris: Query<(Entity, &ScreenTexture)>,
@@ -143,6 +175,12 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let mesh = meshes.add(Rectangle::new(SIZE, SIZE));
+    let edges_mesh = meshes.add(edges_mesh());
+    let edges_material = materials.add(StandardMaterial {
+        base_color: EDGE_COLOR,
+        unlit: true,
+        ..default()
+    });
     let sides = ataris
         .iter()
         .map(|(atari, texture)| {
@@ -171,6 +209,11 @@ fn setup(
                 Visibility::default(),
             ))
             .id();
+        commands.spawn((
+            ChildOf(cube),
+            Mesh3d(edges_mesh.clone()),
+            MeshMaterial3d(edges_material.clone()),
+        ));
         for (n, (atari, material)) in sides.iter().enumerate() {
             commands.spawn((
                 Side(*atari),
@@ -356,6 +399,22 @@ mod tests {
             .collect::<std::collections::HashSet<_>>();
         assert_eq!(normals.len(), 6);
         assert!(normals.iter().all(|n| n.abs().element_sum() == 1));
+    }
+
+    #[test]
+    fn every_edge_has_a_bar() {
+        let centers = edges()
+            .map(|edge| (edge.translation * 2.0 / SIZE).round().as_ivec3())
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(centers.len(), 12);
+        for edge in edges() {
+            let center = (edge.translation * 2.0 / SIZE).round();
+            assert_eq!(center.abs().element_sum(), 2.0);
+            // the bar goes along the axis it is centered on
+            let direction = (edge.rotation * Vec3::X).abs().round();
+            assert_eq!(direction + center.abs(), Vec3::ONE);
+        }
+        assert_eq!(edges_mesh().count_vertices(), 12 * 24);
     }
 
     #[test]
