@@ -1,0 +1,4 @@
+# time since reset, key, optional hold time
+20s RETURN
+1m  SHIFT
+3m  SHIFT
