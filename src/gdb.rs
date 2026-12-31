@@ -20,7 +20,10 @@ use gdbstub::target::{self, Target, TargetError, TargetResult};
 use gdbstub_mos_arch::{MOSArch, MosBreakpointKind, MosRegs};
 
 use std::io;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
+
+#[allow(dead_code)]
+const PORT: u16 = 9001;
 
 #[derive(Debug)]
 pub enum GdbMessage {
@@ -342,18 +345,24 @@ impl run_blocking::BlockingEventLoop for MyGdbBlockingEventLoop {
     }
 }
 
+/// Serves GDB clients one by one, returns only on error (port already in use for example)
 #[allow(dead_code)]
-fn wait_for_gdb_connection(port: u16) -> io::Result<TcpStream> {
-    let sockaddr = format!("0.0.0.0:{}", port);
-    info!("Waiting for a GDB connection on {:?}...", sockaddr);
-    let sock = TcpListener::bind(sockaddr)?;
-    let (stream, addr) = sock.accept()?;
+fn run_server(port: u16, target: &mut Emu) -> io::Result<()> {
+    let listener = TcpListener::bind(("0.0.0.0", port))?;
+    loop {
+        info!("Waiting for a GDB connection on port {}...", port);
 
-    // Blocks until a GDB client connects via TCP.
-    // i.e: Running `target remote localhost:<port>` from the GDB prompt.
+        // Blocks until a GDB client connects via TCP.
+        // i.e: Running `target remote localhost:<port>` from the GDB prompt.
+        let (stream, addr) = listener.accept()?;
+        info!("Debugger connected from {}", addr);
 
-    info!("Debugger connected from {}", addr);
-    Ok(stream) // `TcpStream` implements `gdbstub::Connection`
+        // `TcpStream` implements `gdbstub::Connection`
+        let conn: Box<dyn ConnectionExt<Error = std::io::Error>> = Box::new(stream);
+        let debugger = gdbstub::stub::GdbStub::new(conn);
+        let result = debugger.run_blocking::<MyGdbBlockingEventLoop>(target);
+        info!("disconnect reason: {:?}", result);
+    }
 }
 
 #[derive(Debug)]
@@ -381,17 +390,28 @@ impl Plugin for GdbPlugin {
         app.insert_resource(GdbChannel(Some(sender)));
 
         let mut target = Emu::new(receiver);
-        std::thread::spawn(move || loop {
-            if let Ok(stream) = wait_for_gdb_connection(9001) {
-                let conn: Box<dyn ConnectionExt<Error = std::io::Error>> = Box::new(stream);
-                let debugger = gdbstub::stub::GdbStub::new(conn);
-                let result = debugger.run_blocking::<MyGdbBlockingEventLoop>(&mut target);
-                info!("disconnect reason: {:?}", result);
+        std::thread::spawn(move || {
+            if let Err(err) = run_server(PORT, &mut target) {
+                warn!("GDB server is not available on port {}: {}", PORT, err);
             }
         });
     }
     #[cfg(target_arch = "wasm32")]
     fn build(&self, app: &mut bevy::prelude::App) {
         app.insert_resource(GdbChannel(None));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_gives_up_when_port_is_in_use() {
+        let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (_sender, receiver) = crossbeam_channel::unbounded();
+        let err = run_server(port, &mut Emu::new(receiver)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
     }
 }
