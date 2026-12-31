@@ -6,6 +6,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
+    ecs::system::SystemParam,
     image::ImageSampler,
     input::mouse::AccumulatedMouseMotion,
     math::{Affine2, Affine3A, StableInterpolate},
@@ -30,6 +31,8 @@ const DRAG_SPEED: f32 = 0.008;
 const RESUME_DELAY: f32 = 3.0;
 /// maximum cursor movement (in pixels) between pressing and releasing the button
 const CLICK_DISTANCE: f32 = 5.0;
+/// the same for touches, fingers are less precise
+const TAP_DISTANCE: f32 = 15.0;
 /// distance between centers of neighbouring cubes, relative to their size
 const GRID_SPACING: f32 = 1.4;
 /// part of the window height (or width, if it is smaller) taken by a side in the close-up
@@ -233,23 +236,81 @@ fn setup(
     ));
 }
 
+/// Mouse or a finger
+#[derive(SystemParam)]
+struct Pointer<'w> {
+    buttons: Res<'w, ButtonInput<MouseButton>>,
+    mouse: Res<'w, AccumulatedMouseMotion>,
+    touches: Res<'w, Touches>,
+}
+
+impl Pointer<'_> {
+    /// Movement since the last frame, if the button or a finger is pressed.
+    /// `finger` has to be kept between calls: `Touch::delta` is not zeroed when the finger stops.
+    fn drag(&self, finger: &mut Option<(u64, Vec2)>) -> Option<Vec2> {
+        let last = finger.take();
+        if self.buttons.pressed(MouseButton::Left) {
+            return Some(self.mouse.delta);
+        }
+        let mut touches = self.touches.iter();
+        let touch = touches.next()?;
+        if touches.next().is_some() {
+            return Some(Vec2::ZERO); // more fingers do not rotate anything
+        }
+        *finger = Some((touch.id(), touch.position()));
+        Some(match last {
+            Some((id, position)) if id == touch.id() => touch.position() - position,
+            _ => Vec2::ZERO,
+        })
+    }
+
+    /// Returns position of a finished click or tap. `start` has to be kept between calls,
+    /// `is_blocked` means the pointer is used by something else.
+    fn click(
+        &self,
+        start: &mut Option<Vec2>,
+        cursor: Option<Vec2>,
+        is_blocked: bool,
+    ) -> Option<Vec2> {
+        if self.buttons.just_pressed(MouseButton::Left) {
+            *start = cursor;
+        }
+        if let Some(touch) = self.touches.iter_just_pressed().next() {
+            let is_single = self.touches.iter().count() <= 1;
+            *start = is_single.then_some(touch.position());
+        }
+        if is_blocked || self.touches.any_just_canceled() {
+            *start = None;
+        }
+        let (end, max_distance) = if self.buttons.just_released(MouseButton::Left) {
+            (cursor?, CLICK_DISTANCE)
+        } else {
+            let touch = self.touches.iter_just_released().next()?;
+            (touch.position(), TAP_DISTANCE)
+        };
+        // the cube was dragged if the distance is bigger
+        (start.take()?.distance(end) <= max_distance).then_some(end)
+    }
+}
+
 fn rotate(
     mut grid: Single<&mut Transform, With<Grid>>,
     time: Res<Time>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    mouse: Res<AccumulatedMouseMotion>,
+    pointer: Pointer,
     close_up: Res<CloseUp>,
     mut pause: Local<f32>,
+    mut finger: Local<Option<(u64, Vec2)>>,
 ) {
+    let drag = pointer.drag(&mut finger);
     if close_up.0.is_some() {
         *pause = 0.0;
         return;
     }
-    let rotation = if buttons.pressed(MouseButton::Left) {
-        if mouse.delta != Vec2::ZERO {
+    let rotation = if let Some(drag) = drag {
+        if drag != Vec2::ZERO {
             *pause = RESUME_DELAY;
         }
-        let delta = mouse.delta * DRAG_SPEED;
+        let delta = drag * DRAG_SPEED;
         Quat::from_rotation_y(delta.x) * Quat::from_rotation_x(delta.y) * grid.rotation
     } else if *pause > 0.0 {
         *pause -= time.delta_secs();
@@ -324,7 +385,7 @@ fn select(
     mut commands: Commands,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
-    buttons: Res<ButtonInput<MouseButton>>,
+    pointer: Pointer,
     #[cfg(feature = "egui")] egui_input: Res<bevy_egui::input::EguiWantsInput>,
     mut pressed_at: Local<Option<Vec2>>,
     sides: Query<(Entity, &Side, &Transform, &GlobalTransform, &ChildOf)>,
@@ -332,23 +393,14 @@ fn select(
     mut close_up: ResMut<CloseUp>,
     mut ataris: Query<(Entity, &mut AtariSystem)>,
 ) {
+    #[cfg(feature = "egui")]
+    let is_blocked = egui_input.wants_any_pointer_input();
+    #[cfg(not(feature = "egui"))]
+    let is_blocked = false;
     let cursor = window.cursor_position();
-    if buttons.just_pressed(MouseButton::Left) {
-        *pressed_at = cursor;
-        #[cfg(feature = "egui")]
-        if egui_input.wants_any_pointer_input() {
-            *pressed_at = None;
-        }
-    }
-    if !buttons.just_released(MouseButton::Left) {
-        return;
-    }
-    let (Some(pressed_at), Some(cursor)) = (pressed_at.take(), cursor) else {
+    let Some(cursor) = pointer.click(&mut pressed_at, cursor, is_blocked) else {
         return;
     };
-    if pressed_at.distance(cursor) > CLICK_DISTANCE {
-        return; // the cube was dragged
-    }
     let (camera, camera_transform) = *camera;
     let Ok(ray) = camera.viewport_to_world(camera_transform, cursor) else {
         return;
@@ -447,6 +499,7 @@ mod tests {
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step))
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Touches>()
             .init_resource::<CloseUp>()
             .add_systems(Update, rotate);
         let entity = app.world_mut().spawn((Grid, Transform::default())).id();
@@ -517,6 +570,7 @@ mod tests {
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step))
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Touches>()
             .init_resource::<CloseUp>()
             .add_systems(Update, (rotate, move_grid).chain());
         let world = app.world_mut();
@@ -553,6 +607,82 @@ mod tests {
         assert!(transform.translation.length() < 1e-2);
         assert!(transform.rotation.angle_between(target.rotation) > 0.5);
         assert_eq!(n_hidden(&mut app), 0);
+    }
+
+    #[test]
+    fn touches() {
+        use bevy::input::touch::{touch_screen_input_system, TouchInput, TouchPhase};
+
+        #[derive(Resource, Default)]
+        struct Result(Vec2, Vec<Vec2>);
+
+        fn collect(
+            pointer: Pointer,
+            mut result: ResMut<Result>,
+            mut start: Local<Option<Vec2>>,
+            mut finger: Local<Option<(u64, Vec2)>>,
+        ) {
+            result.0 += pointer.drag(&mut finger).unwrap_or_default();
+            result.1.extend(pointer.click(&mut start, None, false));
+        }
+
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Touches>()
+            .init_resource::<Result>()
+            .add_message::<TouchInput>()
+            .add_systems(Update, (touch_screen_input_system, collect).chain());
+        // every item of the list is a frame with events of fingers
+        let mut run = |frames: &[&[(TouchPhase, u64, f32)]]| {
+            app.insert_resource(Result::default());
+            for events in frames {
+                for (phase, id, x) in *events {
+                    app.world_mut().write_message(TouchInput {
+                        phase: *phase,
+                        position: Vec2::new(*x, 50.0),
+                        window: Entity::PLACEHOLDER,
+                        force: None,
+                        id: *id,
+                    });
+                }
+                app.update();
+            }
+            let result = app.world().resource::<Result>();
+            (result.0.x, result.1.iter().map(|v| v.x).collect::<Vec<_>>())
+        };
+        use TouchPhase::*;
+        // tap, also a very short one
+        assert_eq!(
+            run(&[&[(Started, 1, 100.0)], &[], &[(Ended, 1, 100.0)], &[]]),
+            (0.0, vec![100.0])
+        );
+        assert_eq!(
+            run(&[&[(Started, 2, 100.0), (Ended, 2, 100.0)], &[]]),
+            (0.0, vec![100.0])
+        );
+        // drag
+        let drag: &[&[_]] = &[
+            &[(Started, 3, 100.0)],
+            &[(Moved, 3, 110.0), (Moved, 3, 120.0)],
+            &[],
+            &[(Moved, 3, 150.0)],
+            &[(Ended, 3, 150.0)],
+        ];
+        assert_eq!(run(drag), (50.0, vec![]));
+        // two fingers do nothing
+        let pinch: &[&[_]] = &[
+            &[(Started, 4, 100.0)],
+            &[(Started, 5, 200.0)],
+            &[(Moved, 5, 300.0)],
+            &[(Ended, 4, 100.0), (Ended, 5, 300.0)],
+            &[],
+        ];
+        assert_eq!(run(pinch), (0.0, vec![]));
+        assert_eq!(
+            run(&[&[(Started, 6, 100.0)], &[(Canceled, 6, 100.0)], &[]]),
+            (0.0, vec![])
+        );
     }
 
     #[test]

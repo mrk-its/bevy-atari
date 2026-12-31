@@ -65,7 +65,8 @@ cargo make standalone-cube first.xex second.xex ...
 creates `target/standalone/cube.html` with up to six programs running in parallel on sides of a rotating cube (they are
 repeated if there are less than six of them). Drag the cube to rotate it by hand, click a side to give sound and keyboard to its program
 and to see it in a close-up. Click it again (or click the background) to go back to the rotating cube, click other side to move to it.
-Add `cubes=27` to display more cubes with the same programs (3 x 3 x 3 here).
+Add `cubes=27` to display more cubes with the same programs (3 x 3 x 3 here),
+`#cubes=8` appended to the url of the page changes their number.
 The normal web page can do the same: `#cubes=1&&xex@0=<url>&&xex@1=<url>...`
 
 ### Timed key presses

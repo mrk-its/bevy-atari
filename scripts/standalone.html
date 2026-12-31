@@ -6,8 +6,10 @@
   <title>@TITLE@</title>
   <style>
     body { margin: 0; background: #222; color: #ccc; font-family: sans-serif; }
-    main { width: 768px; margin: 1em auto; position: relative; }
-    canvas { display: block; width: 768px; height: 480px; background: black; outline: none; }
+    main { width: 768px; max-width: 100%; margin: 1em auto; position: relative; }
+    canvas { display: block; width: 768px; height: 480px; background: black; outline: none;
+      /* touches are handled by the emulator, not by the browser */
+      touch-action: none; user-select: none; -webkit-user-select: none; }
     a { color: #ccc; }
     #sound-hint { position: absolute; top: 8px; right: 8px; padding: 4px 8px; background: #000a; pointer-events: none; }
     #error { color: #f88; white-space: pre-wrap; }
@@ -44,7 +46,8 @@
       context.onstatechange = update_hint;
       update_hint();
       // browsers do not allow to start sound without user interaction
-      for (const event of ["pointerdown", "keydown"])
+      // (for touches it is pointerup, pointerdown works for mouse only)
+      for (const event of ["pointerdown", "pointerup", "keydown"])
         document.addEventListener(event, () => context.resume(), true);
       document.addEventListener("visibilitychange", () => document.hidden ? context.suspend() : context.resume());
       await context.audioWorklet.addModule(POKEY_URL);
@@ -57,9 +60,8 @@
 
       const gzipped = new Blob([decode($("wasm").textContent)]).stream();
       const wasm = await new Response(gzipped.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-      // the emulator reads its configuration from the fragment
-      const config = "@CONFIG@";
-      if (config) location.hash = config;
+      // default configuration of the emulator, options from the url fragment have precedence
+      window.emulator_config = "@CONFIG@";
       try {
         await wasm_bindgen({ module_or_path: wasm });
       } catch (e) {
@@ -74,18 +76,28 @@
           wasm_bindgen.set_binary_data(key, name, decode(data), slot);
       wasm_bindgen.reset(true);
       wasm_bindgen.set_state("running");
+      resize();
+      window.addEventListener("resize", resize);
       $("bevy-canvas").focus();
+    }
+
+    // the canvas has to fit the screen of a phone
+    function resize() {
+      if (document.fullscreenElement) {
+        wasm_bindgen.set_resolution(window.innerWidth, window.innerHeight);
+      } else {
+        const width = Math.min(768, document.documentElement.clientWidth);
+        wasm_bindgen.set_resolution(width, width * 480 / 768);
+      }
     }
 
     $("fullscreen").onclick = async e => {
       e.preventDefault();
       await $("bevy-canvas").requestFullscreen();
-      wasm_bindgen.set_resolution(window.innerWidth, window.innerHeight);
+      resize();
       $("bevy-canvas").focus();
     };
-    document.addEventListener("fullscreenchange", () => {
-      if (!document.fullscreenElement) wasm_bindgen.set_resolution(768, 480);
-    });
+    document.addEventListener("fullscreenchange", resize);
 
     run().catch(e => {
       console.error(e);

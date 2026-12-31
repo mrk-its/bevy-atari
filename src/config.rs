@@ -124,8 +124,14 @@ fn merge_configs(
 
     if config_json != prev_state.config || hash != prev_state.hash {
         let global_config: EmulatorConfig = serde_json::from_str(&config_json).unwrap();
+        // defaults set by the page (standalone files), url has precedence over them
+        let page_config = js_sys::Reflect::get(&window, &"emulator_config".into())
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default();
+        let page: LocalEmulatorConfig = serde_urlencoded::from_str(&page_config).unwrap();
         let local: LocalEmulatorConfig = serde_urlencoded::from_str(hash).unwrap();
-        *config = merge(&global_config, &local);
+        *config = merge(&merge(&global_config, &page), &local);
         *global = global_config;
         prev_state.config = config_json;
         prev_state.hash = hash.to_string();
