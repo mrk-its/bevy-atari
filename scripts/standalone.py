@@ -5,6 +5,8 @@ usage: standalone.py [--cube] <dir with wasm-bindgen output> <output dir> [cubes
 
 --cube: run six emulators on sides of a cube, programs are repeated if there are less than six of them
 cubes=<n>: number of cubes, all of them display the same emulators
+
+If there is a <program>.keys file next to a program, it is packed too: timed key presses, see README.md
 """
 
 import base64
@@ -53,7 +55,7 @@ def main():
         n_cubes = int(n_cubes)
     wasm_dir, out_dir = map(Path, args[:2])
 
-    roms, programs = [], []
+    roms, programs, scripts = [], [], []
     for path in [Path(p) for p in args[2:] or DEFAULT_FILES]:
         if not path.is_file():
             sys.exit(f"{path}: file not found")
@@ -63,6 +65,11 @@ def main():
         if key in [f["key"] for f in files] and (key in ROMS or not cube):
             sys.exit(f"{path}: there is already other {key} file")
         files.append({"key": key, "name": path.name, "data": b64(data)})
+        script = path.with_suffix(".keys")
+        if key not in ROMS and script.is_file():
+            if scripts and not cube:
+                sys.exit(f"{script}: there is already other .keys file")
+            scripts.append({"key": "keys", "name": script.name, "data": b64(script.read_bytes()), "program": files[-1]})
     if "osrom" not in [f["key"] for f in roms]:
         data = (ROOT / "os.rom").read_bytes()
         roms.append({"key": "osrom", "name": "os.rom", "data": b64(data)})
@@ -72,7 +79,12 @@ def main():
             sys.exit(f"cube has {N_SIDES} sides only, {len(programs)} programs given")
         for n, program in enumerate(programs):
             program["slots"] = list(range(n, N_SIDES, len(programs)))
-    files = roms + programs
+    for script in scripts:
+        program = script.pop("program")
+        if cube:
+            script["slots"] = program["slots"]
+    # loading a program removes the script of the previous one, so scripts have to be the last
+    files = roms + programs + scripts
 
     title = Path(programs[0]["name"]).stem if programs else "atari"
     if cube:

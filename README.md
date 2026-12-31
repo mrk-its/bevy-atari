@@ -68,6 +68,28 @@ and to see it in a close-up. Click it again (or click the background) to go back
 Add `cubes=27` to display more cubes with the same programs (3 x 3 x 3 here).
 The normal web page can do the same: `#cubes=1&&xex@0=<url>&&xex@1=<url>...`
 
+### Timed key presses
+Programs packed into standalone files may have keys pressed automatically: put a text file with the same name and `.keys`
+extension next to the program (`ultra.keys` for `ultra.xex`), it is packed with it. In a cube every side runs its own
+script, no matter which one has the keyboard.
+```
+# time since reset, key, optional hold time (0.1s by default)
+12s     SPACE
+40s     START   0.5s
+1m10s   FIRE
+3m      RESET
+```
+- keyboard: letters, digits, other characters (except of `#`), `SPACE`, `RETURN`, `ESC`, `TAB`, `BACKSPACE`, `CAPS`,
+  `HELP`, also with `SHIFT+` and `CTRL+` (`CTRL+A`), `SHIFT` alone
+- console: `START`, `SELECT`, `OPTION`
+- joystick in port 1: `UP`, `DOWN`, `LEFT`, `RIGHT`, `FIRE`
+- `RESET`: cold reset, the script starts from the beginning
+
+Time is counted in emulated frames (50 per second) and includes loading of the program. An invalid script is ignored,
+the error is displayed in the browser console.
+
+In the native build use `keys` after the program: `EMBED_BINARIES='osrom=os.rom,xex=demo.xex,keys=demo.keys'`.
+
 ### Native build
 ```
 EMBED_BINARIES='osrom=os.rom' cargo run --release --target x86_64-unknown-linux-gnu

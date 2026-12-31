@@ -3,6 +3,7 @@ use crate::cartridge::Cartridge;
 use crate::multiplexer::Multiplexer;
 use crate::platform::FileSystem;
 use crate::pokey::{PokeyRegQueue, PokeyRegWrite};
+use crate::script::Script;
 use crate::EmulatorConfig;
 pub use crate::{antic, gtia};
 pub use crate::{antic::Antic, gtia::Gtia, pia::PIA, pokey::Pokey};
@@ -49,6 +50,8 @@ pub struct AtariSystem {
     ticks: usize,
     pub cart: Option<Box<dyn Cartridge>>,
     pub keycodes: Vec<Option<(KeyCode, bool)>>,
+    script: Script,
+    script_shift: bool,
     pub pokey_reg_queue: Arc<RefCell<PokeyRegQueue>>,
 }
 unsafe impl Send for AtariSystem {}
@@ -75,8 +78,8 @@ impl AtariSystem {
         let mut pokey = Pokey::default();
         let mut gtia = Gtia::default();
         let pia = PIA::default();
-        let consol = Multiplexer::new(2);
-        let joystick = [Multiplexer::new(3), Multiplexer::new(3)];
+        let consol = Multiplexer::new(3);
+        let joystick = [Multiplexer::new(4), Multiplexer::new(4)];
 
         let read_banks = [0 as *const MemBank; 32];
         let write_banks = [0 as *mut MemBank; 32];
@@ -106,6 +109,8 @@ impl AtariSystem {
             ticks: 0,
             cart: None,
             keycodes: Vec::new(),
+            script: Default::default(),
+            script_shift: false,
         };
         atari_system.setup_memory_banks();
         atari_system
@@ -431,9 +436,13 @@ impl AtariSystem {
         if cold {
             self.write(0x244, 255);
         }
+        // POKEY writes are timestamped with it, audio player hangs when it goes back
+        let total_cycles = self.antic.total_cycles;
         self.antic = Antic::default();
+        self.antic.total_cycles = total_cycles;
         cpu.reset(self);
         self.ticks = 0;
+        self.release_script_keys();
         self.gtia.consol_force_mask = if disable_basic { 0x03 } else { 0x07 };
         if let Some(cart) = &mut self.cart {
             cart.reset();
@@ -471,6 +480,51 @@ impl AtariSystem {
                 }
             }
         }
+    }
+
+    /// Number of frames since the last reset
+    pub fn frame(&self) -> usize {
+        // ticks are counted in scan lines
+        self.ticks / antic::MAX_SCAN_LINES
+    }
+
+    pub fn set_script(&mut self, script: Script) {
+        self.script = script;
+        self.release_script_keys();
+    }
+
+    fn release_script_keys(&mut self) {
+        self.update_consol(2, 0);
+        self.set_joystick(3, 0, 0, false);
+        self.script_shift = false;
+        self.pokey.release_key();
+    }
+
+    /// Has to be called on start of every frame, it does not depend on focus.
+    /// Returns true if keyboard interrupt is requested.
+    pub fn run_script(&mut self, cpu: &mut MOS6502, config: &EmulatorConfig) -> bool {
+        if self.script.is_reset(self.frame()) {
+            self.reset(cpu, true, !config.basic);
+        }
+        let frame = self.frame();
+        if !self.script.is_changed(frame) {
+            return false;
+        }
+        let (consol, joystick, shift) = self.script.held(frame);
+        self.script_shift = shift;
+        self.update_consol(2, consol);
+        self.set_joystick(3, 0, joystick & 0xf, joystick & 0x10 > 0);
+
+        let mut irq = false;
+        for (key_code, pressed, shift, ctrl) in self.script.keys(frame) {
+            irq |= self.pokey.key_press(&key_code, pressed, shift, ctrl, config);
+        }
+        irq && self.pokey.irqen.contains(pokey::IRQ::KEY)
+    }
+
+    /// Has to be called on start of every frame, after other keyboard functions
+    pub fn update_shift(&mut self, is_pressed: bool) {
+        self.pokey.set_shift(is_pressed || self.script_shift);
     }
 
     pub fn handle_keyboard(
@@ -628,7 +682,7 @@ impl Interface6502 for AtariSystem {
     }
 }
 
-fn char_to_keycodes(c: char) -> &'static [KeyCode] {
+pub fn char_to_keycodes(c: char) -> &'static [KeyCode] {
     let c = c.to_ascii_uppercase();
     match c {
         '\u{1f}' => &[KeyCode::CapsLock],
@@ -700,5 +754,21 @@ fn char_to_keycodes(c: char) -> &'static [KeyCode] {
         ':' => return &[KeyCode::ShiftLeft, KeyCode::Semicolon],
         '"' => return &[KeyCode::ShiftLeft, KeyCode::Quote],
         _ => return &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_clock_does_not_go_back_on_reset() {
+        let mut system = AtariSystem::new();
+        let mut cpu = MOS6502::default();
+        system.antic.total_cycles = 1_000_000;
+        system.antic.scan_line = 100;
+        system.reset(&mut cpu, true, true);
+        assert!(system.antic.total_cycles >= 1_000_000);
+        assert_eq!((system.antic.scan_line, system.frame()), (0, 0));
     }
 }

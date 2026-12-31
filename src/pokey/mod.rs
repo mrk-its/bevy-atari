@@ -119,6 +119,8 @@ pub struct Pokey {
     needs_sync: bool,
     kbcode: u8,
     skstat: u8,
+    /// the pressed key needs other state of shift than the real one
+    shift_override: bool,
     irqst: u8,
     pub irqen: IRQ,
     rng: SmallRng,
@@ -136,6 +138,7 @@ impl Default for Pokey {
             rng,
             kbcode: 0xff,
             skstat: 0xff,
+            shift_override: false,
             irqst: 0xff,
             irqen: IRQ::from_bits_truncate(0xff),
             pokey_reg_queue: Default::default(),
@@ -219,6 +222,18 @@ impl Pokey {
         }
     }
 
+    pub fn release_key(&mut self) {
+        self.skstat |= 0xc;
+    }
+
+    /// Shift has its own bit in SKSTAT, it works without any other key too
+    pub fn set_shift(&mut self, is_pressed: bool) {
+        let is_key_pressed = self.skstat & 4 == 0;
+        if !(is_key_pressed && self.shift_override) {
+            self.skstat = self.skstat & !8 | ((!is_pressed as u8) << 3);
+        }
+    }
+
     pub fn key_press(
         &mut self,
         event: &KeyCode,
@@ -228,6 +243,7 @@ impl Pokey {
         config: &EmulatorConfig,
     ) -> bool {
         let mut is_ctl = is_ctl;
+        let is_shift_pressed = is_shift;
         let mut is_shift = is_shift;
 
         let kbcode = match *event {
@@ -384,6 +400,7 @@ impl Pokey {
             }
             _ => return false,
         };
+        self.shift_override = is_shift != is_shift_pressed;
         self.kbcode = self.kbcode & 0x3f | ((is_shift as u8) << 6) | ((is_ctl as u8) << 7);
         self.skstat = self.skstat & !(0xc) | ((!is_shift as u8) << 3) | ((!is_pressed as u8) << 2);
         if is_pressed {
@@ -398,6 +415,32 @@ impl Pokey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_state() {
+        let config = serde_json::from_str("{}").unwrap();
+        let mut pokey = Pokey::default();
+        let shift = |pokey: &mut Pokey| pokey.read(SKSTAT) & 8 == 0;
+        // alone
+        pokey.set_shift(true);
+        assert!(shift(&mut pokey) && pokey.read(SKSTAT) & 4 != 0);
+        assert_eq!(pokey.read(KBCODE), 0xff);
+        pokey.set_shift(false);
+        assert!(!shift(&mut pokey));
+        // pressed and released while other key is held
+        pokey.key_press(&KeyCode::Space, true, false, false, &config);
+        pokey.set_shift(true);
+        assert!(shift(&mut pokey));
+        pokey.set_shift(false);
+        assert!(!shift(&mut pokey));
+        // [ is shift + , on Atari
+        pokey.key_press(&KeyCode::BracketLeft, true, false, false, &config);
+        pokey.set_shift(false);
+        assert!(shift(&mut pokey));
+        pokey.key_press(&KeyCode::BracketLeft, false, false, false, &config);
+        pokey.set_shift(false);
+        assert!(!shift(&mut pokey));
+    }
 
     #[test]
     fn sync_replaces_queue_with_current_state() {

@@ -43,6 +43,7 @@ python3 scripts/standalone.py --cube target/standalone/wasm target/standalone cu
 ```
 
 - `target/standalone/wasm` is created by `cargo make standalone` or `standalone-cube`, it has to exist already.
+- `<program>.keys` next to a program is packed automatically (timed key presses).
 - Give the ROM explicitly: without it the packer takes `os.rom` from the root of the repo.
 
 ## Layout
@@ -51,6 +52,7 @@ python3 scripts/standalone.py --cube target/standalone/wasm target/standalone cu
 - `src/system.rs`: `AtariSystem`: memory map, banking, hardware register dispatch, input
 - `src/antic/`, `src/gtia.rs`, `src/pia.rs`, `src/pokey/` (`web.rs`: AudioWorklet, `native.rs`: web-audio-api)
 - `src/hooks/`: code run when the CPU reaches given addresses: SIO patch (disk access) and `.xex` loader
+- `src/script.rs`: timed key presses (`.keys` files, format is described in README.md)
 - `src/messages.rs`: global message queue, the way JS (`src/js_api.rs`) and the debugger control the emulator
 - `src/config.rs`: configuration, in the browser taken from the url fragment and local storage
 - `src/cube.rs`: six emulators displayed on sides of cubes

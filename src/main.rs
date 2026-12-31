@@ -30,6 +30,7 @@ use resources::UIConfig;
 pub mod focus;
 
 mod hooks;
+mod script;
 mod system;
 pub mod time_used_plugin;
 
@@ -51,6 +52,7 @@ use bevy_atari_antic::{AnticData, AtariAnticPlugin};
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use emulator_6502::{Interface6502, MOS6502};
 use focus::Focused;
+use script::Script;
 use system::{Antic, AtariSystem};
 
 /// PAL frame rate, emulation speed does not depend on display refresh rate
@@ -316,6 +318,12 @@ fn atari_system(
                 {
                     cpu.interrupt_request();
                 }
+                if atari_system.run_script(&mut cpu, &config) {
+                    cpu.interrupt_request();
+                }
+                let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+                let is_shift = keyboard.0.any_pressed(shift) || keyboard.0.any_just_pressed(shift);
+                atari_system.update_shift(focused.is_some() && is_shift);
             };
 
             antic::tick(&mut *atari_system, &mut cpu, &mut *antic_data);
@@ -465,7 +473,18 @@ fn set_binary(
         }
         "disk_1" | "disk_2" | "disk_3" | "disk_4" => {
             let n = (key.bytes().nth(5).unwrap() - 48 - 1) as usize;
+            if n == 0 {
+                // script belongs to the previous program
+                atari_system.set_script(Default::default());
+            }
             atari_system.set_disk(n, data.map(|data| atr::ATR::new(path, &data)));
+        }
+        "keys" => {
+            let script = data.map(|data| Script::parse(&String::from_utf8_lossy(data)));
+            atari_system.set_script(script.unwrap_or(Ok(Default::default())).unwrap_or_else(|e| {
+                error!("{}: {}", path, e);
+                Default::default()
+            }));
         }
         "xex" => {
             let data = data.map(xex2atr);
@@ -478,6 +497,7 @@ fn set_binary(
             );
         }
         "car" => {
+            atari_system.set_script(Default::default());
             atari_system.set_cart(
                 data.map(|data| <dyn Cartridge>::from_bytes(&data).ok())
                     .flatten(),
@@ -833,6 +853,76 @@ mod tests {
         update(&mut app, 10);
         assert_eq!(blinking_items(&mut app), [1]);
         screenshot(&mut app, "select");
+
+        // script works without focus, RESET starts it from the beginning
+        let world = app.world_mut();
+        let entity = world.query_filtered::<Entity, With<AtariSystem>>().single(world).unwrap();
+        world.entity_mut(entity).remove::<Focused>();
+        messages::send_message(messages::Message::BinaryData {
+            key: "keys".to_string(),
+            path: "test.keys".to_string(),
+            data: Some(
+                b"7s SHIFT 0.5s\n8s SELECT\n9s SPACE\n9s LEFT 1s\n9s FIRE 0.5s\n10s SELECT 0.2s\n14s RESET".to_vec(),
+            ),
+            slot: Some(0),
+        });
+        messages::send_message(messages::Message::Reset {
+            cold: true,
+            disable_basic: Some(true),
+        });
+        let frame = |app: &mut App| {
+            let world = app.world_mut();
+            world.query::<&AtariSystem>().single(world).unwrap().frame()
+        };
+        // CH (code of the last key), STICK0 and STRIG0 set by the OS
+        let input = |app: &mut App| {
+            let world = app.world_mut();
+            let mut system = world.query::<&mut AtariSystem>().single_mut(world).unwrap();
+            [0x2fc, 0x278, 0x284].map(|addr| system.read(addr))
+        };
+        let shift = |app: &mut App| {
+            let world = app.world_mut();
+            let mut system = world.query::<&mut AtariSystem>().single_mut(world).unwrap();
+            system.pokey.read(0xf) & 8 == 0
+        };
+        update(&mut app, 340);
+        assert!(!shift(&mut app));
+        update(&mut app, 25);
+        assert!(shift(&mut app));
+        update(&mut app, 75);
+        assert!(!shift(&mut app));
+        assert_eq!(input(&mut app), [0xff, 0x0f, 1]);
+        update(&mut app, 20);
+        assert_eq!(input(&mut app), [0x21, 0x0b, 0]);
+        update(&mut app, 25);
+        assert_eq!(input(&mut app)[1..], [0x0b, 1]);
+        update(&mut app, 35);
+        assert_eq!(input(&mut app)[1..], [0x0f, 1]);
+        assert_eq!(blinking_items(&mut app), [2]);
+        let mut last_frame = 0;
+        while frame(&mut app) >= last_frame {
+            last_frame = frame(&mut app);
+            assert!(last_frame < 710);
+            update(&mut app, 1);
+        }
+        assert!((698..=700).contains(&last_frame), "{last_frame}");
+        messages::send_message(messages::Message::BinaryData {
+            key: "keys".to_string(),
+            path: "test.keys".to_string(),
+            data: None,
+            slot: Some(0),
+        });
+        update(&mut app, 400);
+        assert_eq!(blinking_items(&mut app), [0]);
+        app.world_mut().entity_mut(entity).insert(Focused);
+
+        // shift alone on the real keyboard
+        send_key(&mut app, KeyCode::ShiftLeft, ButtonState::Pressed);
+        update(&mut app, 3);
+        assert!(shift(&mut app));
+        send_key(&mut app, KeyCode::ShiftLeft, ButtonState::Released);
+        update(&mut app, 3);
+        assert!(!shift(&mut app));
 
         // KIL opcode stops the CPU until reset, the rest is still running
         for cmd in ["write 600 02", "pc 600"] {
