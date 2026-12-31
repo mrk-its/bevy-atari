@@ -29,12 +29,13 @@ pub struct EmulatorConfig {
     #[serde(default)]
     pub cube: bool,
 
-    /// number of cubes, all of them display the same six emulators
+    /// number of cubes, all of them display the same six emulators. It may be changed later,
+    /// but switching between cubes and the flat screen requires reloading of the page
     #[serde(default)]
     pub cubes: usize,
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 pub struct LocalEmulatorConfig {
     #[serde(default)]
     pub collisions: Option<bool>,
@@ -130,7 +131,11 @@ fn merge_configs(
             .and_then(|v| v.as_string())
             .unwrap_or_default();
         let page: LocalEmulatorConfig = serde_urlencoded::from_str(&page_config).unwrap();
-        let local: LocalEmulatorConfig = serde_urlencoded::from_str(hash).unwrap();
+        // it may be edited by hand, a panic would stop the emulator
+        let local: LocalEmulatorConfig = serde_urlencoded::from_str(hash).unwrap_or_else(|e| {
+            bevy::prelude::warn!("invalid options in the url: {}: {}", hash, e);
+            Default::default()
+        });
         *config = merge(&merge(&global_config, &page), &local);
         *global = global_config;
         prev_state.config = config_json;

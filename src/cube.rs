@@ -54,7 +54,7 @@ impl Plugin for CubePlugin {
         app.insert_resource(ClearColor(BACKGROUND_COLOR))
             .init_resource::<CloseUp>()
             .add_systems(PostStartup, setup)
-            .add_systems(Update, (select, rotate, move_grid).chain());
+            .add_systems(Update, (update_cubes, select, rotate, move_grid).chain());
     }
 }
 
@@ -169,21 +169,23 @@ fn edges_mesh() -> Mesh {
         .unwrap()
 }
 
+/// Everything needed to spawn a cube
+#[derive(Resource)]
+struct CubeParts {
+    /// emulators and materials with their screens
+    sides: Vec<(Entity, Handle<StandardMaterial>)>,
+    side_mesh: Handle<Mesh>,
+    edges_mesh: Handle<Mesh>,
+    edges_material: Handle<StandardMaterial>,
+}
+
 fn setup(
     mut commands: Commands,
     ataris: Query<(Entity, &ScreenTexture)>,
-    config: Res<EmulatorConfig>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mesh = meshes.add(Rectangle::new(SIZE, SIZE));
-    let edges_mesh = meshes.add(edges_mesh());
-    let edges_material = materials.add(StandardMaterial {
-        base_color: EDGE_COLOR,
-        unlit: true,
-        ..default()
-    });
     let sides = ataris
         .iter()
         .map(|(atari, texture)| {
@@ -199,34 +201,17 @@ fn setup(
             (atari, material)
         })
         .collect::<Vec<_>>();
-
-    let parent = commands
-        .spawn((Grid, Transform::default(), Visibility::default()))
-        .id();
-    for transform in grid(config.n_cubes()) {
-        let cube = commands
-            .spawn((
-                Cube(transform),
-                ChildOf(parent),
-                transform,
-                Visibility::default(),
-            ))
-            .id();
-        commands.spawn((
-            ChildOf(cube),
-            Mesh3d(edges_mesh.clone()),
-            MeshMaterial3d(edges_material.clone()),
-        ));
-        for (n, (atari, material)) in sides.iter().enumerate() {
-            commands.spawn((
-                Side(*atari),
-                ChildOf(cube),
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(material.clone()),
-                side_transform(n),
-            ));
-        }
-    }
+    commands.insert_resource(CubeParts {
+        sides,
+        side_mesh: meshes.add(Rectangle::new(SIZE, SIZE)),
+        edges_mesh: meshes.add(edges_mesh()),
+        edges_material: materials.add(StandardMaterial {
+            base_color: EDGE_COLOR,
+            unlit: true,
+            ..default()
+        }),
+    });
+    commands.spawn((Grid, Transform::default(), Visibility::default()));
     commands.spawn((
         Camera3d::default(),
         // keep original atari colors
@@ -234,6 +219,51 @@ fn setup(
         Msaa::Sample4,
         Transform::from_xyz(0.0, 0.0, CAMERA_DISTANCE).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+/// Spawns cubes on start and when their number is changed, emulators are not affected
+fn update_cubes(
+    mut commands: Commands,
+    parent: Single<Entity, With<Grid>>,
+    cubes: Query<Entity, With<Cube>>,
+    parts: Res<CubeParts>,
+    config: Res<EmulatorConfig>,
+    mut close_up: ResMut<CloseUp>,
+    mut n_cubes: Local<usize>,
+) {
+    // 0 means the flat screen, it cannot be turned on without reloading of the page
+    if config.n_cubes() == *n_cubes || config.n_cubes() == 0 {
+        return;
+    }
+    *n_cubes = config.n_cubes();
+    close_up.0 = None;
+    for cube in &cubes {
+        commands.entity(cube).despawn();
+    }
+    for transform in grid(*n_cubes) {
+        let cube = commands
+            .spawn((
+                Cube(transform),
+                ChildOf(*parent),
+                transform,
+                Visibility::default(),
+            ))
+            .id();
+        commands.spawn((
+            ChildOf(cube),
+            Mesh3d(parts.edges_mesh.clone()),
+            MeshMaterial3d(parts.edges_material.clone()),
+        ));
+        for (n, (atari, material)) in parts.sides.iter().enumerate() {
+            commands.spawn((
+                Side(*atari),
+                ChildOf(cube),
+                Mesh3d(parts.side_mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                side_transform(n),
+            ));
+        }
+    }
 }
 
 /// Mouse or a finger
@@ -683,6 +713,44 @@ mod tests {
             run(&[&[(Started, 6, 100.0)], &[(Canceled, 6, 100.0)], &[]]),
             (0.0, vec![])
         );
+    }
+
+    #[test]
+    fn number_of_cubes_may_be_changed() {
+        let mut app = App::new();
+        let ataris = [(); N_SIDES as usize].map(|_| app.world_mut().spawn_empty().id());
+        app.insert_resource(CubeParts {
+            sides: ataris.map(|atari| (atari, default())).to_vec(),
+            side_mesh: default(),
+            edges_mesh: default(),
+            edges_material: default(),
+        })
+        .init_resource::<CloseUp>()
+        .insert_resource(serde_json::from_str::<EmulatorConfig>("{}").unwrap())
+        .add_systems(Update, update_cubes);
+        app.world_mut().spawn(Grid);
+
+        let mut last_cube = None;
+        // (configured, expected)
+        for (n_cubes, expected) in [(27, 27), (27, 27), (8, 8), (0, 8), (1, 1), (27, 27)] {
+            app.world_mut().resource_mut::<CloseUp>().0 = all_sides(1).next();
+            app.world_mut().resource_mut::<EmulatorConfig>().cubes = n_cubes;
+            app.update();
+            let world = app.world_mut();
+            let cubes = world
+                .query_filtered::<Entity, With<Cube>>()
+                .iter(world)
+                .collect::<Vec<_>>();
+            assert_eq!(cubes.len(), expected);
+            let n_sides = world.query::<&Side>().iter(world).count();
+            assert_eq!(n_sides, expected * N_SIDES as usize);
+            assert_eq!(world.query::<&Mesh3d>().iter(world).count(), expected * 7);
+            // nothing is respawned without a need
+            let is_same = last_cube == Some(cubes[0]);
+            assert_eq!(world.resource::<CloseUp>().0.is_some(), is_same);
+            last_cube = Some(cubes[0]);
+            assert!(ataris.iter().all(|atari| world.get_entity(*atari).is_ok()));
+        }
     }
 
     #[test]
